@@ -20,7 +20,7 @@ public class Terminal extends Screen {
 	// neutral surfaces. Mint is the main button, the selection and rising prices, gold is coins and warnings, violet is the forecast and mayors
 	private static final int BG = 0xFF121315, BAR = 0xFF0D0E0F, CARD = 0xFF191A1D, RAISED = 0xFF25272B, LINE = 0xFF26282C;
 	private static final int TEXT = 0xFFE9EAEC, DIM = 0xFF9DA0A6, QUIET = 0xFF34373C;
-	private static final int UP = 0xFF5EE6C1, DOWN = 0xFFFF7A85, GOLD = 0xFFFFCC66, VIOLET = 0xFFA996FF;
+	private static final int UP = 0xFF5EE6C1, DOWN = 0xFFFF7A85, GOLD = 0xFFFFCC66, VIOLET = 0xFFA996FF, BLUE = 0xFF62B5FF;
 	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, PAD = 8, OUTBID = 34;
 	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
 	private static final double SIZE = 0.9; // share of the window the terminal covers
@@ -584,6 +584,13 @@ public class Terminal extends Screen {
 			high = Math.max(high, c.high());
 			most = Math.max(most, c.volume());
 		}
+		// the buy orders share the scale, except for moments when there were next to none left
+		double floor = low / 2;
+		for (Data.Candle c : candles) {
+			if (c.bid() < floor) continue;
+			low = Math.min(low, c.bid());
+			high = Math.max(high, c.bid());
+		}
 		double pad = Math.max((high - low) * 0.08, high * 0.002);
 		low = Math.max(0, low - pad);
 		high += pad;
@@ -638,6 +645,7 @@ public class Terminal extends Screen {
 			else fan(g, forecast, price.ask(), split, ahead, plot, priceH, low, high, style == Forecast.Style.SHADED);
 		}
 		double step = (double) past / candles.size();
+		buyLine(g, candles, step, x + 4, plot, priceH, low, high);
 		int body = Math.max(1, (int) step - 2);
 		for (int i = 0; i < candles.size(); i++) {
 			Data.Candle c = candles.get(i);
@@ -656,7 +664,7 @@ public class Terminal extends Screen {
 		textRight(g, "Supply", x + w - 4, y + h - 11, DIM);
 		int index = (int) ((mx - x - 4) / step);
 		boolean inside = my >= y && my < y + whole, over = inside;
-		String title = "Sell offer price", more = "";
+		String title = "Sell offers", more = "";
 		if (inside && forecast != null && mx >= split && mx < split + ahead) {
 			int i = style == Forecast.Style.BRACKETS ? BRACKETS[(mx - split) / 24] : (mx - split) * Forecast.STEPS / ahead;
 			title = "In " + forecast.span().ahead(i);
@@ -671,11 +679,37 @@ public class Terminal extends Screen {
 			inside = false;
 		}
 		if (inside) g.fill(mx, plot, mx + 1, y + h - 1, 0x55FFFFFF);
-		text(g, title, x + 6, y + 6, inside ? TEXT : DIM);
-		int moreX = x + 6 + this.font.width(title) + 10;
-		text(g, fit(more, x + w - 6 - moreX), moreX, y + 6, DIM);
+		if (inside) {
+			text(g, title, x + 6, y + 6, TEXT);
+			int moreX = x + 6 + this.font.width(title) + 10;
+			text(g, fit(more, x + w - 6 - moreX), moreX, y + 6, more.startsWith("Buy") ? BLUE : DIM);
+		} else {
+			// a small candle and a piece of the line, to tell the two prices apart
+			g.fill(x + 8, y + 5, x + 9, y + 14, UP);
+			g.fill(x + 7, y + 7, x + 10, y + 12, UP);
+			text(g, title, x + 14, y + 6, DIM);
+			int buyX = x + 14 + this.font.width(title) + 12;
+			g.fill(buyX, y + 9, buyX + 8, y + 10, BLUE);
+			text(g, "Buy orders", buyX + 12, y + 6, DIM);
+		}
 		if (forecast != null && !inside) text(g, style == Forecast.Style.SHADED ? "Next " + forecast.span().label : forecast.span().label, split, y + 6, VIOLET);
 		if (strip > 0) marginStrip(g, candles, margin, forecast != null, style, price, x, y + h + 4, w, strip, step, split, ahead, over);
+	}
+
+	/** The best buy order at each moment. Drawn as a line, so it can't be mixed up with the candles of the sell offers. */
+	private static void buyLine(GuiGraphicsExtractor g, List<Data.Candle> candles, double step, int x, int y, int h, double low, double high) {
+		int lastY = 0;
+		double last = 0;
+		for (int i = 0; i < candles.size(); i++) {
+			double bid = candles.get(i).bid();
+			if (bid <= 0) continue;
+			int px = x + (int) (i * step), end = x + (int) ((i + 1) * step), py = y + clamp((high - bid) / (high - low), h);
+			// nothing while it stays below the graph
+			if (last >= low || last > 0 && bid >= low) g.fill(px, Math.min(lastY, py), px + 1, Math.max(lastY, py) + 1, BLUE);
+			if (bid >= low) g.fill(px, py, end, py + 1, BLUE);
+			last = bid;
+			lastY = py;
+		}
 	}
 
 	private static int tagLine(double price, double low, double high, int plot, int priceH) {

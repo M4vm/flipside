@@ -29,7 +29,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Warns about prices that look inflated and margins that are unusually wide
 
 **Understand the price**
-- Graphs for 1 hour, 1 day, 1 week and 1 month, with the margin after tax below
+- Graphs of the sell offer and buy order price for 1 hour, 1 day, 1 week and 1 month, with the margin after tax below
 - An 80% price range for the next hour or the next 24 hours
 - Shows how an item usually moves under the current mayor, when past terms show a clear pattern
 
