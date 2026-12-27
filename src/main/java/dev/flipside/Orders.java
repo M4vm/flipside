@@ -17,6 +17,7 @@ final class Orders {
 		boolean outbid;
 		boolean filled;   // waiting to be claimed, still uses a slot
 		boolean dismissed; // outbid banner closed
+		boolean alerted;   // you were told that it is outbid
 		boolean expired;   // too old, it no longer trades. Only the menu tells
 		boolean second;    // only your own other order is better
 		boolean exact;     // the price comes from the menu
@@ -309,6 +310,17 @@ final class Orders {
 		}
 		if (o.ahead > 0) o.second = false;
 		return o.ahead > 0;
+	}
+
+	/** Looks at an order again. Returns true if you should be told now that it is outbid: once, and only from this many items ahead. */
+	boolean alert(Order o, Data.Book book, double from) {
+		boolean beaten = look(o, book);
+		if (!o.outbid) o.alerted = false;
+		boolean tell = beaten && !o.alerted && o.ahead >= from;
+		if (tell) o.alerted = true;
+		if (!beaten) o.dismissed = false;
+		o.outbid = beaten;
+		return tell;
 	}
 
 	/** Orders that need you come first. */

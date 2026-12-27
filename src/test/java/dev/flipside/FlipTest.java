@@ -73,6 +73,19 @@ public class FlipTest {
 		check(all.qty() == 66 && all.hours() > 9 && all.hours() < 11, "all coins, got " + all.qty() + " in " + all.hours());
 		check(Flips.plan("EYE", eye, rich.withCoins(1e6)) == null, "can't pay for one");
 		check(Flips.plan("EYE", new Market.Price(10, 20, 0, 5), rich.anyTime()) == null, "never trades");
+		// the buttons in the settings: also from a value that isn't one of the choices
+		double[] hours = {0.5, 1, 2, 4};
+		check(Flips.Settings.step(hours, 1, 1) == 2 && Flips.Settings.step(hours, 1, -1) == 0.5, "next and previous choice");
+		check(Flips.Settings.step(hours, 3.3, 1) == 4 && Flips.Settings.step(hours, 3.3, -1) == 2, "from a value of your own");
+		check(Flips.Settings.step(hours, 4, 1) == 4 && Flips.Settings.step(hours, 0.5, -1) == 0.5 && Flips.Settings.step(hours, 9, -1) == 4, "stops at the ends");
+		// the filters: 100 coins profit each, bought for 1000, at most 71,680
+		var flip = new Flips.Flip("COAL", 1200, 1000, 1120, 100, 5, 71_680, 1, 1);
+		var none = java.util.Set.<String>of();
+		check(new Flips.Filter(none, 0, 0, 0).takes(flip, 100), "no filter takes everything");
+		check(!new Flips.Filter(java.util.Set.of("COAL"), 0, 0, 0).takes(flip, 1e6), "hidden");
+		check(new Flips.Filter(none, 100_000, 0, 0).takes(flip, 1e6) && !new Flips.Filter(none, 100_001, 0, 0).takes(flip, 1e6), "profit with all the coins");
+		check(!new Flips.Filter(none, 7_168_001, 0, 0).takes(flip, 1e12), "but not more than one order");
+		check(new Flips.Filter(none, 0, 1000, 1000).takes(flip, 1e6) && !new Flips.Filter(none, 0, 1001, 0).takes(flip, 1e6) && !new Flips.Filter(none, 0, 0, 999).takes(flip, 1e6), "price range");
 		System.out.println("all flip tests passed");
 	}
 }

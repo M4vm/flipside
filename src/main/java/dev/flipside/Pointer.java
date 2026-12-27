@@ -10,7 +10,6 @@ import java.util.List;
 
 /** Frames the item you opened from the terminal in Hypixel's search results. It only draws, the click is yours. */
 final class Pointer {
-	private static final int COLOR = 0xFF5EE6C1;
 	private static String wanted; // null when there is nothing to point at
 	private static boolean seen;  // the bazaar has opened since
 	private static int idle;      // ticks without any menu
@@ -52,8 +51,8 @@ final class Pointer {
 		int left = (screen.width - 176) / 2, top = (screen.height - 114 - rows * 18) / 2;
 		for (int i : Data.sameName(names, wanted)) {
 			int x = left + slots.get(i).x, y = top + slots.get(i).y;
-			g.outline(x - 1, y - 1, 18, 18, COLOR);
-			g.outline(x - 2, y - 2, 20, 20, COLOR);
+			g.outline(x - 1, y - 1, 18, 18, FlipsideClient.accent());
+			g.outline(x - 2, y - 2, 20, 20, FlipsideClient.accent());
 		}
 	}
 

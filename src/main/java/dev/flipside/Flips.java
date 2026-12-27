@@ -60,9 +60,35 @@ public final class Flips {
 			return new Settings(c, slots, tax, share, maxHours, minHourly, risk, maxZ, top, speeds);
 		}
 
+		Settings withTop(int t) {
+			return new Settings(coins, slots, tax, share, maxHours, minHourly, risk, maxZ, t, speeds);
+		}
+
+		/** The next higher (by = 1) or lower (by = -1) choice. now doesn't have to be one of them. */
+		static double step(double[] choices, double now, int by) {
+			for (int i = 0; i < choices.length; i++) {
+				double c = choices[by > 0 ? i : choices.length - 1 - i];
+				if (by > 0 ? c > now + 1e-9 : c < now - 1e-9) return c;
+			}
+			return now;
+		}
+
 		/** No limit on how long a flip may take. */
 		Settings anyTime() {
 			return new Settings(coins, slots, tax, share, Double.MAX_VALUE, minHourly, risk, maxZ, top, speeds);
+		}
+	}
+
+	/** Which flips the player wants to see. 0 means no limit. */
+	record Filter(java.util.Set<String> hidden, double minProfit, double minPrice, double maxPrice) {
+		/** The profit is the one the plan shows: with all the coins, not only what trades within maxHours. */
+		boolean takes(Flip f, double coins) {
+			return !hidden.contains(f.id()) && f.buyAt() >= minPrice && (maxPrice <= 0 || f.buyAt() <= maxPrice)
+					&& f.profit() * Math.min(f.most(), (int) (coins / f.buyAt())) >= minProfit;
+		}
+
+		boolean limits() {
+			return minProfit > 0 || minPrice > 0 || maxPrice > 0;
 		}
 	}
 
@@ -134,13 +160,13 @@ public final class Flips {
 	}
 
 	/** Blocking: call from a background thread. Takes about 40 s because of SkyCofl's rate limit. */
-	public static List<Flip> scan(Settings s) throws IOException, InterruptedException {
+	public static List<Flip> scan(Settings s, Filter filter) throws IOException, InterruptedException {
 		JsonObject products = get("https://api.hypixel.net/v2/skyblock/bazaar")
 				.getAsJsonObject().getAsJsonObject("products");
 		List<Flip> candidates = new ArrayList<>();
 		for (var entry : products.entrySet()) {
 			Flip f = analyse(entry.getKey(), entry.getValue().getAsJsonObject(), s);
-			if (f != null) candidates.add(f);
+			if (f != null && filter.takes(f, s.coins())) candidates.add(f);
 		}
 		candidates.sort(Comparator.comparingDouble(Flip::score).reversed());
 

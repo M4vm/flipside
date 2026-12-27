@@ -72,6 +72,27 @@ public class FlipsideClient implements ClientModInitializer {
 	private static final Set<String> FAVORITES = new java.util.LinkedHashSet<>(); // item ids
 	private static boolean hudShown = true, chatLines = true, itemsKnown;
 	private static int hudX = 4, hudY = 4;
+	private static final Set<String> HIDDEN = new java.util.LinkedHashSet<>(); // item ids that never show up in the flips
+	private static double keep, alertFrom = 1; // coins of the purse to leave alone, and items ahead before an outbid alert
+	private static Properties values; // the config as the settings page shows it, null to read it again
+	private static boolean changed; // a setting that decides which flips are found is different since the last scan
+	private static Flips.Filter filter = new Flips.Filter(Set.of(), 0, 0, 0); // without the hidden items
+	private static int accent;
+	private static double windowSize = 0.9;
+	/** The accent colours, by their name in the config. */
+	static final Map<String, Integer> ACCENTS = new java.util.LinkedHashMap<>();
+	static {
+		ACCENTS.put("mint", 0xFF5EE6C1);
+		ACCENTS.put("blue", 0xFF62B5FF);
+		ACCENTS.put("purple", 0xFFB79CFF);
+		ACCENTS.put("orange", 0xFFFFA45C);
+		ACCENTS.put("pink", 0xFFFF8FC0);
+		ACCENTS.put("white", 0xFFE9EAEC);
+	}
+	/** What the terminal can open with. */
+	static final List<String> TABS = List.of("flips", "npc", "craft", "favorites");
+	/** The sounds for outbid alerts, by their name in the config. */
+	static final List<String> SOUNDS = List.of("arrow", "bell", "pling", "chime", "orb");
 	private static final Pattern PURSE = Pattern.compile("(?:Purse|Piggy): ([0-9,]+)");
 
 	@Override
@@ -96,7 +117,7 @@ public class FlipsideClient implements ClientModInitializer {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> dispatcher.register(
 				ClientCommands.literal("flips")
 						.executes(context -> {
-							show(Kind.FLIP, 0);
+							openFirst();
 							return 1;
 						})
 						.then(ClientCommands.argument("millions", DoubleArgumentType.doubleArg(0.001))
@@ -139,8 +160,7 @@ public class FlipsideClient implements ClientModInitializer {
 							return 1;
 						}))
 						.then(ClientCommands.literal("chat").executes(context -> {
-							chatLines = !chatLines;
-							remember("chat", "chat=" + chatLines);
+							set("chat", String.valueOf(!chatLines));
 							say(chatLines ? "Bazaar messages are now shown by the mod." : "Bazaar messages are shown as Hypixel sends them.");
 							return 1;
 						}))
@@ -172,7 +192,7 @@ public class FlipsideClient implements ClientModInitializer {
 			if (!itemsKnown && client.player != null && client.player.tickCount % 20 == 0 && onSkyblock()) itemsKnown = Data.live() != null;
 			boolean pressed = false;
 			while (key.consumeClick()) pressed = true;
-			if (pressed && client.player != null && client.gui.screen() == null) show(Kind.FLIP, 0);
+			if (pressed && client.player != null && client.gui.screen() == null) openFirst();
 		});
 
 		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
@@ -187,6 +207,12 @@ public class FlipsideClient implements ClientModInitializer {
 			thread.setDaemon(true);
 			return thread;
 		});
+		apply();
+		timer.scheduleWithFixedDelay(FlipsideClient::checkOrders, 10, 30, TimeUnit.SECONDS);
+	}
+
+	/** Takes over everything from the config. */
+	private static void apply() {
 		Flips.Settings start = baseSettings(0);
 		slots = start.slots();
 		baseTax = start.tax();
@@ -195,12 +221,146 @@ public class FlipsideClient implements ClientModInitializer {
 		forecastStyle = Forecast.Style.of(config.getProperty("forecastStyle"));
 		forecastShown = !"false".equalsIgnoreCase(config.getProperty("forecast").trim());
 		forecastSpan = "1".equals(config.getProperty("forecastHours").trim()) ? Forecast.Span.HOUR : Forecast.Span.DAY;
-		for (String id : config.getProperty("favorites").split(",")) if (!id.isBlank()) FAVORITES.add(id.trim());
+		ids(config, "favorites", FAVORITES);
+		ids(config, "hidden", HIDDEN);
+		keep = Math.max(0, number(config, "keep", 0));
+		alertFrom = number(config, "alertFrom", 1);
+		filter = new Flips.Filter(Set.of(), number(config, "minProfit", 0), number(config, "minPrice", 0), number(config, "maxPrice", 0));
+		accent = ACCENTS.getOrDefault(config.getProperty("accent").trim().toLowerCase(Locale.ROOT), ACCENTS.get("mint"));
+		windowSize = Math.clamp(number(config, "windowSize", 90) / 100, 0.5, 1);
 		hudShown = !"false".equalsIgnoreCase(config.getProperty("hud").trim());
 		chatLines = !"false".equalsIgnoreCase(config.getProperty("chat").trim());
 		hudX = (int) number(config, "hudX", 4);
 		hudY = (int) number(config, "hudY", 4);
-		timer.scheduleWithFixedDelay(FlipsideClient::checkOrders, 10, 30, TimeUnit.SECONDS);
+	}
+
+	private static void ids(Properties config, String key, Set<String> into) {
+		into.clear();
+		for (String id : config.getProperty(key).split(",")) if (!id.isBlank()) into.add(id.trim());
+	}
+
+	/** One setting as it is in the config. */
+	static String setting(String key) {
+		if (values == null) values = config();
+		return values.getProperty(key).trim();
+	}
+
+	/** The same as a number. The default if the config has something else there. */
+	static double amount(String key) {
+		try {
+			return Double.parseDouble(setting(key));
+		} catch (NumberFormatException e) {
+			return Double.parseDouble(defaults().getProperty(key));
+		}
+	}
+
+	/** Changes one setting, saves it and uses it at once. New flips are looked for once the settings are closed. */
+	static void set(String key, String value) {
+		if (value.equals(setting(key))) return;
+		remember(key, key + "=" + value);
+		if (key.equals("budget") || key.equals("coins")) budget = 0; // else the coins from the command would still count
+		apply();
+		if (key.equals("tax")) {
+			ORDERS.retax(tax());
+			save();
+		}
+		spending();
+		if (Set.of("budget", "coins", "keep", "tax", "maxHours", "minHourly", "risk", "maxZ", "minProfit", "minPrice", "maxPrice").contains(key)) changed = true;
+	}
+
+	/** Takes the settings out of the config, so that the defaults count. Keeps what you collected and what the mod learned. */
+	static void resetSettings() {
+		Set<String> keys = new java.util.TreeSet<>(defaults().stringPropertyNames());
+		keys.removeAll(Set.of("favorites", "hidden", "tax", "share"));
+		remember("(" + String.join("|", keys) + ")");
+		budget = 0;
+		apply();
+		spending();
+		changed = true;
+	}
+
+	/** Starts the profit at zero. The old file stays next to the new one. False if that copy failed, then nothing is reset. */
+	static boolean resetProfit() {
+		save();
+		try {
+			String when = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"));
+			if (Files.exists(profitFile())) Files.copy(profitFile(), profitFile().resolveSibling("flipside-profit-" + when + ".json"));
+		} catch (IOException e) {
+			LOG.error("could not copy the profit file", e);
+			return false;
+		}
+		ORDERS.ledger.clear();
+		save();
+		return true;
+	}
+
+	static int accent() {
+		return accent;
+	}
+
+	/** The share of the window the terminal covers. */
+	static double windowSize() {
+		return windowSize;
+	}
+
+	/** True if a filter other than the hidden items is on. */
+	static boolean filtered() {
+		return filter.limits();
+	}
+
+	/** The settings page opens: the config may have been edited by hand. */
+	static void settingsOpened() {
+		values = null;
+	}
+
+	/** Scans again if the settings changed since the last scan. */
+	static void scanIfChanged(Kind kind) {
+		if (changed) scan(kind);
+	}
+
+	static boolean hidden(String id) {
+		return HIDDEN.contains(id);
+	}
+
+	static List<String> hidden() {
+		return List.copyOf(HIDDEN);
+	}
+
+	/** Leaves an item out of the flips, or brings it back. */
+	static void toggleHidden(String id) {
+		if (!HIDDEN.remove(id)) HIDDEN.add(id);
+		remember("hidden", "hidden=" + String.join(",", HIDDEN));
+		// one that was hidden during the scan has to be looked for again
+		if (!HIDDEN.contains(id) && SCANS.values().stream().noneMatch(s -> s.entries().stream().anyMatch(e -> e.flip().id().equals(id)))) changed = true;
+	}
+
+	/** Coins of the purse that are left alone, 0 if the plan doesn't use the purse. */
+	static double keptBack() {
+		return usesPurse ? keep : 0;
+	}
+
+	/** Plays the sound for outbid orders, if it is on. */
+	static void alertSound() {
+		Minecraft client = Minecraft.getInstance();
+		if (client.player == null || setting("alertSound").equalsIgnoreCase("false")) return;
+		var sound = switch (setting("alertTone").toLowerCase(Locale.ROOT)) {
+			case "bell" -> SoundEvents.NOTE_BLOCK_BELL.value();
+			case "pling" -> SoundEvents.NOTE_BLOCK_PLING.value();
+			case "chime" -> SoundEvents.NOTE_BLOCK_CHIME.value();
+			case "orb" -> SoundEvents.EXPERIENCE_ORB_PICKUP;
+			default -> SoundEvents.ARROW_HIT_PLAYER;
+		};
+		client.player.playSound(sound, (float) Math.clamp(amount("alertVolume") / 100, 0, 1), 1f);
+	}
+
+	/** While you drag the order list. saveHud() keeps the place. */
+	static void moveHud(int x, int y) {
+		hudX = x;
+		hudY = y;
+	}
+
+	static void saveHud() {
+		remember("hud[XY]", "hudX=" + hudX, "hudY=" + hudY);
 	}
 
 	/** Handles a bazaar message. True if the mod showed its own line, so the message itself must not be shown. */
@@ -285,7 +445,7 @@ public class FlipsideClient implements ClientModInitializer {
 
 	static List<Entry> entries(Kind kind) {
 		Scan last = SCANS.get(kind);
-		return last == null ? List.of() : last.entries();
+		return last == null ? List.of() : HIDDEN.isEmpty() ? last.entries() : last.entries().stream().filter(e -> !HIDDEN.contains(e.flip().id())).toList();
 	}
 
 	static Orders orders() {
@@ -377,6 +537,7 @@ public class FlipsideClient implements ClientModInitializer {
 
 	/** Replaces only the config lines with these keys, the rest of the file stays as the player left it. */
 	private static void remember(String keys, String... with) {
+		values = null;
 		Path file = configFile();
 		try {
 			List<String> lines = new ArrayList<>(Files.exists(file) ? Files.readAllLines(file) : List.of());
@@ -454,7 +615,7 @@ public class FlipsideClient implements ClientModInitializer {
 		plannedAt = System.currentTimeMillis();
 		String shown = purse().replace(",", "");
 		usesPurse = fromPurse && !shown.equals("-");
-		planning = base.withCoins(usesPurse ? Double.parseDouble(shown) : base.coins()).withTax(tax()).withSpeeds(ORDERS.ledger.speeds(base.share()));
+		planning = base.withCoins(usesPurse ? Math.max(0, Double.parseDouble(shown) - keep) : base.coins()).withTax(tax()).withSpeeds(ORDERS.ledger.speeds(base.share()));
 		return planning;
 	}
 
@@ -479,6 +640,10 @@ public class FlipsideClient implements ClientModInitializer {
 	static void scan(Kind kind) {
 		if (scanning) return;
 		Flips.Settings settings = spending();
+		Flips.Filter wanted = new Flips.Filter(Set.copyOf(HIDDEN), filter.minProfit(), filter.minPrice(), filter.maxPrice());
+		// the other tabs are out of date too, they scan again when you open them
+		if (changed) SCANS.replaceAll((k, old) -> new Scan(old.entries(), 0, old.coins()));
+		changed = false;
 		scanning = true;
 		scanError = null;
 		background("flipside-scan", () -> {
@@ -488,15 +653,15 @@ public class FlipsideClient implements ClientModInitializer {
 				Market.refreshElection();
 				Flips.Settings s = settings.withTax(tax()); // the mayor may only be known now
 				if (kind == Kind.FLIP) {
-					for (Flips.Flip f : Flips.scan(s)) found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
+					for (Flips.Flip f : Flips.scan(s, wanted)) found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
 				} else if (kind == Kind.NPC) {
-					for (Flips.Flip f : Market.npcFlips(Flips.prices(), Flips.npcPrices(), s)) {
+					for (Flips.Flip f : fitting(Market.npcFlips(Flips.prices(), Flips.npcPrices(), s.withTop(Integer.MAX_VALUE)), wanted, s)) {
 						found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
 					}
 				} else {
 					List<Market.Recipe> recipes = Market.recipes();
 					Map<String, Market.Price> prices = Flips.prices();
-					for (Flips.Flip f : Market.craftFlips(prices, recipes, s)) {
+					for (Flips.Flip f : fitting(Market.craftFlips(prices, recipes, s.withTop(Integer.MAX_VALUE)), wanted, s)) {
 						// the recipe that gave this unit cost
 						Market.Recipe recipe = recipes.stream()
 								.filter(r -> r.out().equals(f.id()) && r.in().stream().allMatch(n -> prices.containsKey(n.id())))
@@ -517,6 +682,17 @@ public class FlipsideClient implements ClientModInitializer {
 				if (failure == null) SCANS.put(kind, new Scan(found, System.currentTimeMillis(), settings.coins()));
 			});
 		});
+	}
+
+	private static List<Flips.Flip> fitting(List<Flips.Flip> all, Flips.Filter wanted, Flips.Settings s) {
+		return all.stream().filter(f -> wanted.takes(f, s.coins())).limit(s.top()).toList();
+	}
+
+	/** Opens the terminal with the tab from the settings. */
+	private static void openFirst() {
+		String tab = setting("firstTab").toLowerCase(Locale.ROOT);
+		Terminal.favorites = tab.equals("favorites");
+		show(tab.equals("npc") ? Kind.NPC : tab.equals("craft") ? Kind.CRAFT : Kind.FLIP, 0);
 	}
 
 	/** coins = 0 keeps the last budget. */
@@ -608,15 +784,12 @@ public class FlipsideClient implements ClientModInitializer {
 				for (Orders.Order o : ORDERS.open) {
 					Data.Book best = prices.get(o.name);
 					if (best == null || o.filled || o.expired) continue;
-					boolean beaten = ORDERS.look(o, best);
-					if (beaten && !o.outbid) {
+					if (ORDERS.alert(o, best, alertFrom)) {
 						if (chatLines) client.player.sendSystemMessage(Chat.outbid(o, o.buy ? best.bid() : best.ask()));
 						else sayLink(String.format(Locale.US, "Outbid: your %s. Best is now %,.1f%s. [Open orders]",
 								o.describe(), o.buy ? best.bid() : best.ask(), o.ahead > 0 ? " (" + o.queue() + ")" : ""), "/flips manage");
-						client.player.playSound(SoundEvents.ARROW_HIT_PLAYER, 1f, 1f);
+						alertSound();
 					}
-					if (!beaten) o.dismissed = false;
-					o.outbid = beaten;
 				}
 			});
 		} catch (InterruptedException e) {
@@ -630,8 +803,7 @@ public class FlipsideClient implements ClientModInitializer {
 		return FabricLoader.getInstance().getConfigDir().resolve("flipside.properties");
 	}
 
-	/** Reads config/flipside.properties, creating it on first use. */
-	private static Properties config() {
+	private static Properties defaults() {
 		Properties p = new Properties();
 		p.setProperty("budget", "purse");
 		p.setProperty("coins", "10000000");
@@ -650,6 +822,24 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("forecast", "true");
 		p.setProperty("forecastHours", "24");
 		p.setProperty("forecastStyle", "bar");
+		p.setProperty("keep", "0");
+		p.setProperty("hidden", "");
+		p.setProperty("alertSound", "true");
+		p.setProperty("alertTone", "arrow");
+		p.setProperty("alertVolume", "100");
+		p.setProperty("alertFrom", "1");
+		p.setProperty("minProfit", "0");
+		p.setProperty("minPrice", "0");
+		p.setProperty("maxPrice", "0");
+		p.setProperty("accent", "mint");
+		p.setProperty("windowSize", "90");
+		p.setProperty("firstTab", "flips");
+		return p;
+	}
+
+	/** Reads config/flipside.properties, creating it on first use. */
+	private static Properties config() {
+		Properties p = defaults();
 		Path file = configFile();
 		try {
 			if (Files.exists(file)) {

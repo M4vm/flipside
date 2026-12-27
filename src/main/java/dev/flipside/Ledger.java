@@ -132,6 +132,13 @@ final class Ledger {
 		return Math.clamp((worth + start * TRUST) / (hours + TRUST), 0.01, 0.5);
 	}
 
+	/** Forgets what you earned. Items that aren't sold yet stay, their price is needed later, and so do the fill speeds. */
+	void clear() {
+		state.sales.clear();
+		state.older = 0;
+		state.unpriced = 0;
+	}
+
 	double total() {
 		return state.older + state.sales.stream().mapToDouble(Sale::profit).sum();
 	}

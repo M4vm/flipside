@@ -10,7 +10,8 @@ import java.util.List;
 
 /** Your open orders in a corner of the game while you play SkyBlock. */
 final class Hud {
-	private static final int ROWS = 6, WIDTH = 190, ROW = 11;
+	private static final int ROWS = 6, ROW = 11;
+	static final int WIDTH = 190;
 	private static final int BACK = 0xB0121315, TEXT = 0xFFE9EAEC, DIM = 0xFF9DA0A6, GOLD = 0xFFFFCC66;
 
 	static void register() {
@@ -20,13 +21,29 @@ final class Hud {
 	private static void draw(GuiGraphicsExtractor g) {
 		Minecraft client = Minecraft.getInstance();
 		List<Orders.Order> orders = FlipsideClient.orders().open;
-		if (orders.isEmpty() || !FlipsideClient.hudShown() || client.gui.screen() instanceof Terminal || client.debugEntries.isOverlayVisible() || !FlipsideClient.onSkyblock()) return;
-		orders = FlipsideClient.orders().sorted();
+		if (orders.isEmpty() || !FlipsideClient.hudShown() || client.gui.screen() instanceof Terminal || client.gui.screen() instanceof HudMove || client.debugEntries.isOverlayVisible() || !FlipsideClient.onSkyblock()) return;
+		list(g, left(g.guiWidth()), top(g.guiHeight()));
+	}
+
+	static int left(int width) {
+		return Math.clamp(FlipsideClient.hudX(), 0, Math.max(0, width - WIDTH));
+	}
+
+	static int top(int height) {
+		return Math.clamp(FlipsideClient.hudY(), 0, Math.max(0, height - height()));
+	}
+
+	/** Without orders there is one line, which only shows while you move the list. */
+	static int height() {
+		return Math.clamp(FlipsideClient.orders().open.size(), 1, ROWS) * ROW + 5;
+	}
+
+	static void list(GuiGraphicsExtractor g, int x, int y) {
+		List<Orders.Order> orders = FlipsideClient.orders().sorted();
 		int shown = orders.size() <= ROWS ? orders.size() : ROWS - 1, more = orders.size() - shown;
-		int h = (shown + (more > 0 ? 1 : 0)) * ROW + 5;
-		int x = Math.clamp(FlipsideClient.hudX(), 0, Math.max(0, g.guiWidth() - WIDTH)), y = Math.clamp(FlipsideClient.hudY(), 0, Math.max(0, g.guiHeight() - h));
-		Font font = client.font;
-		g.fill(x, y, x + WIDTH, y + h, BACK);
+		Font font = Minecraft.getInstance().font;
+		g.fill(x, y, x + WIDTH, y + height(), BACK);
+		if (orders.isEmpty()) g.text(font, "Your orders show up here", x + 4, y + 4, DIM, false);
 		for (int i = 0; i < shown; i++) {
 			Orders.Order o = orders.get(i);
 			int ty = y + 4 + i * ROW, right = x + WIDTH - 4;

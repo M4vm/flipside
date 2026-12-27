@@ -112,12 +112,15 @@ Press **E** or **Esc** to close the terminal.
 
 ## Settings
 
-The settings are in `config/flipside.properties`, created on the first start.
+Click the gear in the top right of the terminal. Changes count at once.
+
+Everything is saved in `config/flipside.properties`, created on the first start:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `budget` | `purse` | `purse` plans with your purse, `coins` always uses the number below |
 | `coins` | `10000000` | Coins to plan with when the purse isn't used |
+| `keep` | `0` | Coins in your purse that the quantity leaves alone |
 | `slots` | `14` | How many order slots you have |
 | `tax` | `0.0125` | Your bazaar tax. The mod corrects it from your sell offers. The Derpy tax is added automatically |
 | `maxHours` | `2` | The ranking counts what trades within this many hours |
@@ -125,8 +128,15 @@ The settings are in `config/flipside.properties`, created on the first start.
 | `risk` | `1.0` | How strongly jumpy prices lower an item's rank |
 | `maxZ` | `3.0` | Leaves out items priced too far above their usual price. Higher allows more |
 | `share` | `0.1` | The share of trades your orders are expected to get, until the mod has learned it |
+| `minProfit`, `minPrice`, `maxPrice` | `0` | Only show flips that earn at least this with all your coins, and items in this price range. `0` is no limit |
+| `hidden` | | Items that never show up in the flips |
+| `alertSound`, `alertTone`, `alertVolume` | `true`, `arrow`, `100` | The sound when you are outbid: `arrow`, `bell`, `pling`, `chime` or `orb` |
+| `alertFrom` | `1` | No outbid alert while fewer items than this are at better prices |
 | `chat` | `true` | The mod's own bazaar chat lines |
 | `hud`, `hudX`, `hudY` | `true`, `4`, `4` | The order list on screen and its position |
+| `firstTab` | `flips` | What the terminal opens with: `flips`, `npc`, `craft` or `favorites` |
+| `windowSize` | `90` | How many percent of the game window it covers |
+| `accent` | `mint` | `mint`, `blue`, `purple`, `orange`, `pink` or `white` |
 
 Your orders are saved in `config/flipside-state.json` and your profits in `config/flipside-profit.json`.
 

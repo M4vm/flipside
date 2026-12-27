@@ -109,6 +109,12 @@ public class LedgerTest {
 		// the quantity
 		var s = new Flips.Settings(1e7, 14, TAX, .1, 2, 100, 1, 3, 12);
 		check(s.withCoins(1e8).affordable(1_500_000) == 66 && s.withCoins(900).affordable(1000) == 0, "all coins for one item, never split");
+		// starting over keeps what is still needed
+		var again = new Ledger();
+		again.bought("Coal", 10, 100, 1); again.sold("Coal", 4, 60, 7, 2); again.sold("Dirt", 1, 5, 0, 2); again.measured("Coal", true, 1, 10, 100);
+		again.clear();
+		check(again.total() == 0 && again.unpriced() == 0 && again.items().isEmpty() && again.measuredHours() == 1, "profit is gone, the fill speed isn't");
+		near(again.unsold(), 60, "unsold items stay"); again.sold("Coal", 6, 90, 7, 3); near(again.total(), 30, "and count once they are sold");
 		System.out.println("all ledger tests passed");
 	}
 }

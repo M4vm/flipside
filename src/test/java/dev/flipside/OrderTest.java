@@ -102,6 +102,16 @@ public class OrderTest {
 		check(two.look(dear, asks(9, 90, 10, 100)) && dear.ahead == 60 && !dear.second, "someone else is at that price too: " + dear.ahead);
 		check(two.look(dear, asks(8.5, 7, 9, 30)) && dear.ahead == 7 && two.look(cheap, asks(8.5, 7, 9, 30)), "someone is ahead of both");
 		check(!two.look(dear, asks(10, 100)) && dear.status().equals("Best"), "best again");
+
+		// outbid alerts: once per time, and only from as many items ahead as the player wants
+		var told = new Orders(); told.onChat("[Bazaar] Sell Offer Setup! 100x Coal for 990 coins.", 0.01); var sold = told.open.getFirst();
+		check(told.alert(sold, asks(9, 5, 10, 100), 1) && sold.outbid && !told.alert(sold, asks(9, 5, 10, 100), 1), "told once");
+		check(!told.alert(sold, asks(10, 100), 1) && !sold.outbid && told.alert(sold, asks(9, 5, 10, 100), 1), "told again after being best");
+		told.alert(sold, asks(10, 100), 50);
+		check(!told.alert(sold, asks(9, 5, 10, 100), 50) && sold.outbid && !sold.alerted, "quiet with few items ahead, but still outbid");
+		check(told.alert(sold, asks(9, 60, 10, 100), 50) && !told.alert(sold, asks(9, 70, 10, 100), 50), "told once there are enough");
+		sold.outbid = false; // a new price from the menu
+		check(!told.alert(sold, asks(9, 5, 10, 100), 50) && told.alert(sold, asks(9, 60, 10, 100), 50), "starts over");
 	}
 	static Data.Book asks(double... v) { var out = new java.util.ArrayList<Data.Level>(); for (int i = 0; i < v.length; i += 2) out.add(new Data.Level(v[i], (long) v[i + 1])); return new Data.Book(out, java.util.List.of()); }
 }
