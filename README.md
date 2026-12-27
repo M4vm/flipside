@@ -158,4 +158,8 @@ The jar ends up in `build/libs/`. The build also runs the offline tests.
 - Live prices, items and elections: [Hypixel API](https://api.hypixel.net/)
 - Craft recipes and some icons: [NotEnoughUpdates-REPO](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO), MIT, see [`recipes-LICENSE.txt`](src/main/resources/recipes-LICENSE.txt)
 
+## License
+
+[MIT](LICENSE). You can use, change and share it, as long as you keep the copyright notice.
+
 Made by [M4vm](https://github.com/M4vm). Not affiliated with Hypixel, Mojang or Microsoft.

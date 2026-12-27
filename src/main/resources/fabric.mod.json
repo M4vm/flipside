@@ -5,6 +5,7 @@
 	"name": "Flipside",
 	"description": "Ranks bazaar flips and opens the one you click. Never places orders.",
 	"authors": ["M4vm"],
+	"license": "MIT",
 	"contact": { "homepage": "https://github.com/M4vm/flipside", "sources": "https://github.com/M4vm/flipside", "issues": "https://github.com/M4vm/flipside/issues" },
 	"environment": "client",
 	"entrypoints": { "client": ["dev.flipside.FlipsideClient"] },
