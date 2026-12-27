@@ -3,8 +3,12 @@ package dev.flipside;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.DoubleUnaryOperator;
+import java.util.function.UnaryOperator;
+import java.util.stream.DoubleStream;
 
 /**
  * An honest price range for the next 24 hours, and how an item usually moves under a mayor. No Minecraft code.
@@ -33,30 +37,58 @@ final class Forecast {
 		}
 	}
 
-	// 80% of prices ended between these, 2 h to 24 h ahead, in units of the item's usual 2 h move
-	private static final double[] LOW = {-0.72, -1.13, -1.44, -1.71, -1.93, -2.16, -2.34, -2.52, -2.67, -2.81, -2.96, -3.12};
-	private static final double[] HIGH = {0.64, 1.18, 1.64, 2.03, 2.33, 2.60, 2.84, 2.96, 3.16, 3.31, 3.45, 3.59};
-	// how much of the way back to normal an inflated price has gone. Other prices showed no usable direction
-	private static final double[] BACK = {0, 0, 0.08, 0.12, 0.14, 0.16, 0.20, 0.22, 0.24, 0.28, 0.30, 0.30};
-	// the same for 5 to 60 minutes ahead, in units of the usual 5 min move
-	private static final double[] HOUR_LOW = {-0.10, -0.10, -0.10, -0.14, -0.54, -0.81, -1.09, -1.33, -1.58, -1.83, -2.04, -2.33};
-	private static final double[] HOUR_HIGH = {0.10, 0.10, 0.10, 0.10, 0.10, 0.10, 0.10, 0.16, 0.31, 0.58, 0.80, 0.90};
-	// and for ln(sell offer / buy order), the gap your profit comes from
-	private static final double[] HOUR_GAP_LOW = {-0.10, -0.10, -0.51, -0.93, -1.21, -1.52, -1.68, -1.92, -2.26, -2.44, -2.72, -2.84};
-	private static final double[] HOUR_GAP_HIGH = {0.10, 0.10, 0.10, 0.10, 0.10, 0.26, 0.47, 0.65, 0.91, 1.16, 1.27, 1.36};
-	// the gap 2 to 24 h ahead, in units of its usual 24 h move
-	private static final double[] GAP_LOW = {-0.28, -0.39, -0.56, -0.61, -0.63, -0.68, -0.76, -0.75, -0.79, -0.85, -0.86, -0.85};
-	private static final double[] GAP_HIGH = {0.25, 0.42, 0.58, 0.75, 0.89, 1.10, 1.16, 1.38, 1.43, 1.44, 1.49, 1.55};
-	// a gap further from normal than its usual 24 h move goes part of the way back, but less surely
-	private static final double[] ODD_LOW = {-0.69, -0.73, -0.91, -0.87, -1.07, -0.95, -1.11, -1.12, -1.08, -1.06, -0.95, -0.95};
-	private static final double[] ODD_HIGH = {0.78, 0.94, 1.07, 1.30, 1.73, 1.94, 2.40, 2.26, 2.98, 3.39, 4.39, 4.75};
-	private static final double[] ODD_BACK = {0.31, 0.28, 0.32, 0.44, 0.38, 0.48, 0.52, 0.51, 0.54, 0.59, 0.65, 0.74};
-	private static final int WINDOW = 40, HOUR_WINDOW = 144;
-	private static final double LEAST = 0.002, HOUR_LEAST = 0.0005;
+	/**
+	 * How far one end of a range is from the price now, in logs: step[k] times the item's own movement to these powers, plus
+	 * more room (start at the first step, start + grow at the last) for how far the price is from its normal.
+	 */
+	private record Edge(double[] step, double[] power, double[] start, double[] grow) {
+		/** sizes are the logs of the item's movement at step k. */
+		double at(int k, double[] sizes, double[] moved) {
+			double power = 0, room = 0;
+			for (int i = 0; i < this.power.length; i++) power += this.power[i] * sizes[i];
+			for (int i = 0; i < start.length; i++) room += (start[i] + grow[i] * k / (STEPS - 1)) * moved[i];
+			return Math.max(0, step[k] * Math.exp(power) + room);
+		}
+	}
+
+	// The four ends of each range: up and down for 80% of the prices, and for half of them. An hour has no band for the half,
+	// most prices hardly move in it. Fitted on 62 items and four times of the year, tested on 45 others at other times
+	// moved: above its last day, above its last days while the buy orders didn't follow, below its last day
+	private static final Edge PRICE_UP = new Edge(new double[] {0.0336, 0.0991, 0.179, 0.277, 0.339, 0.425, 0.506, 0.57, 0.632, 0.711, 0.77, 0.829},
+			new double[] {0.245, 0.218, -0.381, 0.633}, new double[] {0.083, -0.0603, 0.858}, new double[] {-0.0302, -0.247, -0.498});
+	private static final Edge PRICE_DOWN = new Edge(new double[] {0.181, 0.302, 0.414, 0.472, 0.547, 0.646, 0.694, 0.731, 0.817, 0.861, 0.881, 0.959},
+			new double[] {0.187, 0.333, 0.437, -0.0555}, new double[] {0.406, 0.217}, new double[] {-0.0736, -0.00946});
+	private static final Edge PRICE_UP_HALF = new Edge(new double[] {0, 0, 0.000526, 0.00808, 0.0204, 0.0362, 0.0557, 0.0776, 0.0982, 0.118, 0.139, 0.162},
+			new double[] {0.376, 0.261, -0.662, 0.564}, new double[] {0.00499, 0.0317, 0.42}, new double[] {-0.0286, -0.185, 0.0816});
+	private static final Edge PRICE_DOWN_HALF = new Edge(new double[] {0.00459, 0.0885, 0.2, 0.273, 0.329, 0.383, 0.424, 0.472, 0.533, 0.561, 0.575, 0.643},
+			new double[] {0.299, 0.414, 0.456, -0.195}, new double[] {0.192, 0.123}, new double[] {0.0261, 0.154});
+	// moved: above its normal, below it
+	private static final Edge GAP_UP = new Edge(new double[] {0.168, 0.338, 0.412, 0.513, 0.572, 0.641, 0.75, 0.831, 0.85, 0.972, 1.02, 0.975},
+			new double[] {0.375, 0.375}, new double[] {-0.073, 0.626}, new double[] {-0.283, 0.548});
+	private static final Edge GAP_DOWN = new Edge(new double[] {0.263, 0.405, 0.53, 0.596, 0.639, 0.745, 0.789, 0.817, 0.903, 0.948, 0.94, 1.02},
+			new double[] {0.375, 0.375}, new double[] {0.83}, new double[] {0.0447});
+	private static final Edge GAP_UP_HALF = new Edge(new double[] {0.009, 0.0447, 0.0814, 0.111, 0.147, 0.165, 0.187, 0.194, 0.211, 0.238, 0.242, 0.245},
+			new double[] {0.375, 0.375}, new double[] {-0.0199, 0.125}, new double[] {-0.525, 0.472});
+	private static final Edge GAP_DOWN_HALF = new Edge(new double[] {0.0232, 0.11, 0.188, 0.235, 0.263, 0.313, 0.334, 0.354, 0.387, 0.405, 0.413, 0.443},
+			new double[] {0.375, 0.375}, new double[] {0.711}, new double[] {0.141});
+	// moved: below its last hour
+	private static final Edge HOUR_UP = new Edge(new double[] {0.00263, 0.0279, 0.0865, 0.164, 0.382, 0.522, 0.612, 0.772, 0.894, 0.963, 1.04, 1.15},
+			new double[] {0.5, 0.5}, new double[] {0.986}, new double[] {-0.0517});
+	private static final Edge HOUR_DOWN = new Edge(new double[] {0.00263, 0.0279, 0.0865, 0.164, 0.382, 0.522, 0.612, 0.772, 0.894, 0.963, 1.04, 1.15},
+			new double[] {0.5, 0.5}, new double[] {}, new double[] {});
+	private static final Edge HOUR_GAP_UP = new Edge(new double[] {0.027, 0.305, 0.54, 0.708, 0.891, 1.08, 1.2, 1.45, 1.64, 1.73, 1.9, 2.01},
+			new double[] {0.5, 0.5}, new double[] {0.871}, new double[] {-0.237});
+	private static final Edge HOUR_GAP_DOWN = new Edge(new double[] {0.027, 0.305, 0.54, 0.708, 0.891, 1.08, 1.2, 1.45, 1.64, 1.73, 1.9, 2.01},
+			new double[] {0.5, 0.5}, new double[] {}, new double[] {});
+	private static final int WINDOW = 40, LONG_WINDOW = 80, HOUR_WINDOW = 144;
+	private static final double LEAST = 0.002, HOUR_LEAST = 0.0002, LEAST_GAP = 0.001;
 	private static final long HALF_DAY = 43_200;
 
-	/** Prices at every step from now. drifts is false when the middle is simply the current price. */
-	record Range(Span span, double[] low, double[] middle, double[] high, boolean drifts) {}
+	/**
+	 * Prices at every step from now. drifts is false when the middle is simply the current price.
+	 * Half of the prices end between nearLow and nearHigh. Those are null where that isn't known or next to nothing.
+	 */
+	record Range(Span span, double[] low, double[] middle, double[] high, boolean drifts, double[] nearLow, double[] nearHigh) {}
 
 	/** How the terminal draws the range. BAR sits above the graph, the others are drawn inside it. */
 	enum Style {
@@ -84,30 +116,22 @@ final class Forecast {
 	/** usual and now are changes against the days before the term. same of terms moved the usual way. */
 	record Pattern(String mayor, double usual, int same, int terms, double now) {}
 
-	/** week is the 1W history. Returns null if there is too little of it. */
-	static Range range(double ask, List<Data.Point> week, Inflation.Check check) {
-		if (week == null || check == null || ask <= 0 || week.size() <= WINDOW) return null;
-		double[] logs = week.subList(week.size() - WINDOW - 1, week.size()).stream().mapToDouble(p -> Math.log(p.price())).toArray();
-		double squares = 0;
-		for (int i = 1; i < logs.length; i++) squares += (logs[i] - logs[i - 1]) * (logs[i] - logs[i - 1]);
-		double move = Math.max(0.002, Math.sqrt(squares / WINDOW));
-		double above = Math.log(ask) - Flips.median(java.util.Arrays.copyOfRange(logs, 1, logs.length));
-		boolean drifts = check.level() == Inflation.Level.INFLATED && above > 0;
-
-		double[] low = new double[STEPS], middle = new double[STEPS], high = new double[STEPS];
-		for (int i = 0; i < STEPS; i++) {
-			double back = drifts ? -BACK[i] * above : 0;
-			middle[i] = ask * Math.exp(back);
-			low[i] = ask * Math.exp(back + LOW[i] * move);
-			high[i] = ask * Math.exp(back + HIGH[i] * move);
-		}
-		return new Range(Span.DAY, low, middle, high, drifts);
+	/** The next 24 hours. week is the 1W history. Returns null if there is too little of it. */
+	static Range range(double ask, double bid, List<Data.Point> week) {
+		double[] asks = values(week, LONG_WINDOW, WINDOW, ask, bid, false), gaps = values(week, LONG_WINDOW, WINDOW, ask, bid, true);
+		if (asks == null) return null;
+		double day = above(asks, STEPS), rise = Math.max(0, day), spike = Math.max(0, Math.min(above(asks, WINDOW), above(gaps, WINDOW)));
+		double[] back = new double[STEPS];
+		for (int k = 0; k < STEPS; k++) back[k] = 0.10 * Math.min(1, (k + 1) / 8.0) * rise + 0.31 * (k + 1) / STEPS * spike;
+		return build(Span.DAY, new Edge[] {PRICE_UP, PRICE_DOWN, PRICE_UP_HALF, PRICE_DOWN_HALF}, daySizes(asks, gaps),
+				new double[] {rise, spike, Math.max(0, -day)}, back, Double.MAX_VALUE, v -> ask * Math.exp(v));
 	}
 
 	/** The next hour. day is the 1D history. Returns null if there is too little of it. */
-	static Range hour(double ask, List<Data.Point> day) {
-		double[] logs = last(fiveMinutes(day), HOUR_WINDOW, p -> Math.log(p.price()));
-		return ask <= 0 || logs == null ? null : around(Span.HOUR, HOUR_LOW, HOUR_HIGH, null, 0, move(logs, 1, HOUR_LEAST), v -> ask * Math.exp(v));
+	static Range hour(double ask, double bid, List<Data.Point> day) {
+		double[] asks = values(fiveMinutes(day), HOUR_WINDOW, HOUR_WINDOW, ask, bid, false);
+		return asks == null ? null : build(Span.HOUR, new Edge[] {HOUR_UP, HOUR_DOWN}, hourSizes(asks),
+				new double[] {Math.max(0, -above(asks, STEPS))}, null, Double.MAX_VALUE, v -> ask * Math.exp(v));
 	}
 
 	/**
@@ -118,39 +142,97 @@ final class Forecast {
 		if (ask <= 0 || bid <= 0 || history == null) return null;
 		boolean hour = span == Span.HOUR;
 		List<Data.Point> past = history.stream().filter(p -> p.bid() > 0).toList();
-		double[] gaps = last(hour ? fiveMinutes(past) : past, hour ? HOUR_WINDOW : WINDOW, p -> Math.log(p.price() / p.bid()));
+		double[] gaps = values(hour ? fiveMinutes(past) : past, hour ? HOUR_WINDOW : LONG_WINDOW, hour ? HOUR_WINDOW : WINDOW, ask, bid, true);
 		if (gaps == null) return null;
 		// the side that is further from normal is the one that moves
 		double normalAsk = Flips.median(past.stream().mapToDouble(Data.Point::price).toArray()), normalBid = Flips.median(past.stream().mapToDouble(Data.Point::bid).toArray());
 		boolean bidMoves = Math.abs(Math.log(bid / normalBid)) > Math.abs(Math.log(ask / normalAsk));
-		java.util.function.DoubleUnaryOperator profit = v -> bidMoves ? Flips.profit(ask, bid * Math.exp(-v), tax) : Flips.profit(ask * Math.exp(v), bid, tax);
-		if (hour) return around(span, HOUR_GAP_LOW, HOUR_GAP_HIGH, null, 0, move(gaps, 1, HOUR_LEAST), profit);
-		double move = move(gaps, STEPS, 2 * LEAST), off = Math.log(ask / bid) - Flips.median(java.util.Arrays.copyOfRange(gaps, 1, gaps.length));
-		return Math.abs(off) > move ? around(span, ODD_LOW, ODD_HIGH, ODD_BACK, off, move, profit) : around(span, GAP_LOW, GAP_HIGH, null, 0, move, profit);
+		DoubleUnaryOperator profit = v -> bidMoves ? Flips.profit(ask, bid * Math.exp(-v), tax) : Flips.profit(ask * Math.exp(v), bid, tax);
+		double now = gaps[gaps.length - 1], least = Math.max(0, now); // sell offers don't stay below the buy orders
+		if (hour) return build(span, new Edge[] {HOUR_GAP_UP, HOUR_GAP_DOWN}, hourSizes(gaps), new double[] {Math.max(0, -above(gaps, STEPS))}, null, least, profit);
+		// normal is halfway between the middle of the last day and the average of the week
+		double normal = (now - above(gaps, STEPS) + Arrays.stream(gaps, 0, gaps.length - 1).average().orElse(now)) / 2;
+		double wide = Math.max(0, now - normal);
+		double[] back = new double[STEPS];
+		for (int k = 0; k < STEPS; k++) back[k] = 0.60 * Math.min(1, (k + 1) / 9.0) * wide;
+		return build(span, new Edge[] {GAP_UP, GAP_DOWN, GAP_UP_HALF, GAP_DOWN_HALF}, daySizes(gaps, gaps), wide > 0 || now == normal ? new double[] {wide, 0} : new double[] {0, normal - now}, back, least, profit);
 	}
 
-	/** off is how far the value is from normal, back how much of that is gone at each step, or null. */
-	private static Range around(Span span, double[] low, double[] high, double[] back, double off, double move, java.util.function.DoubleUnaryOperator value) {
-		double[] from = new double[STEPS], middle = new double[STEPS], to = new double[STEPS];
-		for (int i = 0; i < STEPS; i++) {
-			double drift = back == null ? 0 : -back[i] * off;
-			from[i] = value.applyAsDouble(drift + low[i] * move);
-			middle[i] = value.applyAsDouble(drift);
-			to[i] = value.applyAsDouble(drift + high[i] * move);
+	/**
+	 * edges are up, down and, if known, the same for half of the prices. sizes has the movement for each step. The lower ends don't
+	 * use the last of moved, how far the price is below normal. back is how far the price usually falls back, or null.
+	 */
+	private static Range build(Span span, Edge[] edges, double[][] sizes, double[] moved, double[] back, double lowest, DoubleUnaryOperator value) {
+		double[][] ends = new double[edges.length][STEPS];
+		for (int e = 0; e < edges.length; e++) {
+			for (int k = 0; k < STEPS; k++) {
+				double far = edges[e].at(k, sizes[k], moved);
+				ends[e][k] = e % 2 == 0 ? far : -Math.min(far, lowest);
+			}
 		}
-		return new Range(span, from, middle, to, back != null);
+		if (edges.length == 4) {
+			for (int k = 0; k < STEPS; k++) {
+				ends[2][k] = Math.min(ends[2][k], ends[0][k]);
+				ends[3][k] = Math.max(ends[3][k], ends[1][k]);
+			}
+		}
+		// a small pull back isn't worth a direction
+		int last = STEPS - 1;
+		boolean drifts = back != null && back[last] > (ends[0][last] - ends[1][last]) * 0.1;
+		double[] middle = new double[STEPS];
+		if (drifts) for (int k = 0; k < STEPS; k++) middle[k] = Math.max(-back[k], ends[3][k]);
+		UnaryOperator<double[]> prices = v -> Arrays.stream(v).map(value).toArray();
+		return new Range(span, prices.apply(ends[1]), prices.apply(middle), prices.apply(ends[0]), drifts,
+				edges.length < 4 ? null : prices.apply(ends[3]), edges.length < 4 ? null : prices.apply(ends[2]));
 	}
 
-	/** The last window + 1 values, or null if there are fewer. */
-	private static double[] last(List<Data.Point> points, int window, java.util.function.ToDoubleFunction<Data.Point> value) {
-		return points.size() <= window ? null : points.subList(points.size() - window - 1, points.size()).stream().mapToDouble(value).toArray();
+	/** Logs of the last prices, or of sell offer / buy order, at most window of them and then the one now. Null if there are fewer than fewest. */
+	private static double[] values(List<Data.Point> points, int window, int fewest, double ask, double bid, boolean gap) {
+		if (points == null || ask <= 0 || bid <= 0) return null;
+		List<Data.Point> past = points.stream().filter(p -> p.bid() > 0).toList();
+		if (past.size() < fewest) return null;
+		past = past.subList(Math.max(0, past.size() - window), past.size());
+		return DoubleStream.concat(past.stream().mapToDouble(p -> Math.log(gap ? p.price() / p.bid() : p.price())), DoubleStream.of(Math.log(gap ? ask / bid : ask))).toArray();
 	}
 
-	/** The usual size of a move over that many steps, but at least least. */
-	private static double move(double[] values, int steps, double least) {
+	/** How far the last value is above the middle of the steps before it. */
+	private static double above(double[] values, int steps) {
+		int now = values.length - 1;
+		return values[now] - Flips.median(Arrays.copyOfRange(values, now - steps, now));
+	}
+
+	/** The usual step of the last 12. */
+	private static double lately(double[] values) {
 		double squares = 0;
-		for (int i = steps; i < values.length; i++) squares += (values[i] - values[i - steps]) * (values[i] - values[i - steps]);
-		return Math.max(least, Math.sqrt(squares / (values.length - steps)));
+		for (int i = values.length - STEPS; i < values.length; i++) squares += (values[i] - values[i - 1]) * (values[i] - values[i - 1]);
+		return Math.sqrt(squares / STEPS);
+	}
+
+	/** Logs of the usual step of the last day, the usual distance from the middle, the gap now and the usual gap. The same for every step. */
+	private static double[][] daySizes(double[] values, double[] gaps) {
+		double[] recent = Arrays.copyOfRange(values, values.length - WINDOW - 1, values.length), gap = Arrays.copyOfRange(gaps, gaps.length - WINDOW - 1, gaps.length);
+		double middle = Flips.median(recent), away = Arrays.stream(recent).map(v -> Math.abs(v - middle)).average().orElse(0);
+		double[] sizes = {Math.log(Math.max(LEAST, lately(values))), Math.log(Math.max(LEAST, away)),
+				Math.log(Math.max(LEAST_GAP, gap[WINDOW])), Math.log(Math.max(LEAST_GAP, Flips.median(gap)))};
+		double[][] out = new double[STEPS][];
+		Arrays.fill(out, sizes);
+		return out;
+	}
+
+	/** Logs of how far the item moved within 1 to 12 steps in 80% of the last 12 hours, and of the usual step of the last one. */
+	private static double[][] hourSizes(double[] values) {
+		double lately = Math.log(Math.max(HOUR_LEAST, lately(values)));
+		double[][] out = new double[STEPS][];
+		for (int k = 1; k <= STEPS; k++) {
+			double[] moves = new double[values.length - k];
+			for (int i = 0; i < moves.length; i++) moves[i] = Math.abs(values[i + k] - values[i]);
+			Arrays.sort(moves);
+			double at = 0.8 * (moves.length - 1);
+			int below = (int) at;
+			double far = moves[below] + (at - below) * (moves[Math.min(below + 1, moves.length - 1)] - moves[below]);
+			out[k - 1] = new double[] {Math.log(Math.max(HOUR_LEAST, far)), lately};
+		}
+		return out;
 	}
 
 	/** The last point of every 5 minutes. The history has uneven gaps, and a missing one repeats the point before. */
@@ -236,7 +318,7 @@ final class Forecast {
 		return Math.sqrt(values.stream().mapToDouble(v -> (v - mean) * (v - mean)).sum() / divisor);
 	}
 
-	private static long seconds(String time) {
+	static long seconds(String time) {
 		return LocalDateTime.parse(time.substring(0, 19)).toEpochSecond(ZoneOffset.UTC);
 	}
 }

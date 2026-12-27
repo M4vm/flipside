@@ -11,6 +11,11 @@ public class DataTest {
 		var c=Data.candles(p,1); check(c.size()==1&&c.get(0).open()==10&&c.get(0).close()==12&&c.get(0).high()==15&&c.get(0).low()==8&&c.get(0).bid()==9,"candle");
 		check(Data.candles(p,50).size()==2&&Data.candles(List.of(),5).isEmpty(),"count");
 		check(Math.abs(Data.change(p)-0.2)<1e-9&&Data.change(null)==0,"change");
+		// the last hours of the week come from the day: the first price of every 2 hours
+		var short1=List.of(new Data.Point("2026-01-01T10:00:00",5,4,6,5,1,1),new Data.Point("2026-01-01T12:00:00",7,6,8,7,1,1)); var day5=new ArrayList<Data.Point>();
+		for(int i=0;i<60;i++) day5.add(new Data.Point(String.format("2026-01-01T%02d:%02d:06.5",11+i/12,i%12*5),100+i,90+i,200+i,50+i,3,2));
+		var full=Data.fill(short1,day5); check(full.size()==3&&full.get(1).price()==7&&full.get(2).time().equals("2026-01-01T14:00:00")&&full.get(2).price()==136&&full.get(2).high()==259&&full.get(2).low()==86,"filled week "+full);
+		check(Data.fill(short1,List.of())==short1&&Data.fill(List.of(),day5).isEmpty(),"nothing to fill");
 		long year=Market.EPOCH+500*Market.YEAR, spooky=year+(7*31+28)*1200;
 		check(Data.nextEvent(spooky+10).equals("Spooky now"),Data.nextEvent(spooky+10));
 		check(Data.nextEvent(spooky-90000).equals("Spooky 1d 01h"),Data.nextEvent(spooky-90000));

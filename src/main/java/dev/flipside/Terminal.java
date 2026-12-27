@@ -699,6 +699,11 @@ public class Terminal extends Screen {
 		}
 	}
 
+	/** The ranges that are shown, kept until a price or the history changes. */
+	private record Ranges(List<Data.Point> past, Forecast.Span span, double tax, Market.Price price, Forecast.Range forecast, Forecast.Range margin) {}
+
+	private Ranges ranges;
+
 	private void center(GuiGraphicsExtractor g, Data.Snapshot live) {
 		int x = LEFT + PAD, w = vw - LEFT - RIGHT - 2 * PAD, top = TOP, nameX = x + 44;
 		if (selected == null) {
@@ -706,7 +711,9 @@ public class Terminal extends Screen {
 		}
 		Market.Price price = live == null || selected == null ? null : live.prices().get(selected);
 		List<Data.Point> points = selected == null ? null : Data.history(selected, range, true);
-		Inflation.Check check = selected == null ? null : check(live, selected);
+		List<Data.Point> week = selected == null ? null : Data.week(selected);
+		if (points != null && range == Data.Range.WEEK) points = week;
+		Inflation.Check check = price == null ? null : Inflation.check(price.ask(), price.bid(), week);
 		boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
 		if (selected != null) {
 			slot(g, x, top + 8, 36, icons.of(selected), 0);
@@ -739,9 +746,16 @@ public class Terminal extends Screen {
 		Forecast.Span span = FlipsideClient.forecastSpan();
 		Forecast.Range forecast = null, margin = null;
 		if (price != null) {
-			List<Data.Point> past = Data.history(selected, span == Forecast.Span.HOUR ? Data.Range.DAY : Data.Range.WEEK, false);
-			forecast = span == Forecast.Span.HOUR ? Forecast.hour(price.ask(), past) : check == null ? null : Forecast.range(price.ask(), past, check);
-			margin = Forecast.margin(span, price.ask(), price.bid(), FlipsideClient.tax(), past);
+			// the day is also needed for 24 h, it has the last hours that the week is missing
+			List<Data.Point> day = Data.history(selected, Data.Range.DAY, false), past = span == Forecast.Span.HOUR ? day : week;
+			Ranges known = ranges;
+			if (known == null || known.past() != past || known.span() != span || known.tax() != FlipsideClient.tax() || !price.equals(known.price())) {
+				known = ranges = new Ranges(past, span, FlipsideClient.tax(), price,
+						span == Forecast.Span.HOUR ? Forecast.hour(price.ask(), price.bid(), past) : Forecast.range(price.ask(), price.bid(), past),
+						Forecast.margin(span, price.ask(), price.bid(), FlipsideClient.tax(), past));
+			}
+			forecast = known.forecast();
+			margin = known.margin();
 		}
 		boolean shown = FlipsideClient.forecastShown();
 		Forecast.Style style = FlipsideClient.forecastStyle();
@@ -944,7 +958,9 @@ public class Terminal extends Screen {
 		if (inside && forecast != null && mx >= split && mx < split + ahead) {
 			int i = style == Forecast.Style.BRACKETS ? BRACKETS[(mx - split) / 24] : (mx - split) * Forecast.STEPS / ahead;
 			title = "In " + forecast.span().ahead(i);
-			more = "80% range " + price(forecast.low()[i]) + " - " + price(forecast.high()[i]);
+			more = forecast.nearLow() == null ? "80% range " + price(forecast.low()[i]) + " - " + price(forecast.high()[i])
+					: "80%: " + compactPrice(forecast.low()[i]) + " - " + compactPrice(forecast.high()[i])
+							+ ", 50%: " + compactPrice(forecast.nearLow()[i]) + " - " + compactPrice(forecast.nearHigh()[i]);
 		} else if (inside && mx >= x + 4 && index >= 0 && index < candles.size()) {
 			Data.Candle c = candles.get(index);
 			String when = c.time().replace('T', ' ');
@@ -1087,7 +1103,7 @@ public class Terminal extends Screen {
 	}
 
 	/**
-	 * The range on one line: its ends are the 80% range, the white mark is the price now, the gold arrow where an
+	 * The range on one line: its ends are the 80% range, the thick part is where half of the prices end, the white mark is the price now, the gold arrow where an
 	 * inflated price may drift. Pointing along the line goes through the hours. Returns false if that price didn't fit.
 	 */
 	private boolean rangeBar(GuiGraphicsExtractor g, Forecast.Range f, double ask, int x, int y, int w) {
@@ -1116,6 +1132,7 @@ public class Terminal extends Screen {
 		if (driftFits) text(g, "may drift to " + compactPrice(f.middle()[i]), start + length + 5 + after + 8, y, GOLD);
 		g.fill(start, y + 3, start + length, y + 4, LINE);
 		g.fill(a, y + 2, b + 1, y + 5, 0x70A996FF);
+		if (f.nearLow() != null) g.fill(start + (int) ((f.nearLow()[i] - from) * unit), y + 1, start + (int) ((f.nearHigh()[i] - from) * unit) + 1, y + 6, 0xB0A996FF);
 		g.fill(a, y, a + 1, y + 7, VIOLET);
 		g.fill(b, y, b + 1, y + 7, VIOLET);
 		if (now - middle > 3) {
@@ -1133,6 +1150,7 @@ public class Terminal extends Screen {
 			int top = y + clamp((high - f.high()[i]) / (high - low), h), bottom = y + clamp((high - f.low()[i]) / (high - low), h);
 			int middle = y + clamp((high - f.middle()[i]) / (high - low), h);
 			g.fill(cx, top, cx + 1, bottom + 1, 0xB0A996FF);
+			if (f.nearLow() != null) g.fill(cx - 1, y + clamp((high - f.nearHigh()[i]) / (high - low), h), cx + 2, y + clamp((high - f.nearLow()[i]) / (high - low), h) + 1, 0xB0A996FF);
 			if (f.high()[i] <= high) g.fill(cx - 4, top, cx + 5, top + 1, VIOLET);
 			if (f.low()[i] >= low) g.fill(cx - 4, bottom, cx + 5, bottom + 1, VIOLET);
 			g.fill(cx - 1, middle - 1, cx + 2, middle + 2, f.drifts() ? GOLD : TEXT);
@@ -1141,7 +1159,7 @@ public class Terminal extends Screen {
 		}
 	}
 
-	/** The range widening from the current price: two lines with a dashed middle, or filled in without the lines. */
+	/** The range widening from the current price: two lines with a dashed middle, or filled in without the lines. Where half of the prices end is darker. */
 	private static void fan(GuiGraphicsExtractor g, Forecast.Range f, double ask, int x, int w, int y, int h, double low, double high,
 			boolean filled) {
 		int lastTop = y + clamp((high - ask) / (high - low), h), lastBottom = lastTop;
@@ -1157,6 +1175,8 @@ public class Terminal extends Screen {
 			}
 			lastTop = top;
 			lastBottom = bottom;
+			if (f.nearLow() != null) g.fill(x + i, y + clamp((high - between(ask, f.nearHigh(), at)) / (high - low), h), x + i + 1,
+					y + clamp((high - between(ask, f.nearLow(), at)) / (high - low), h) + 1, 0x50A996FF);
 			int middle = y + clamp((high - between(ask, f.middle(), at)) / (high - low), h);
 			if (i % 7 < 4) g.fill(x + i, middle, x + i + 1, middle + 1, VIOLET);
 		}

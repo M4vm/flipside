@@ -30,7 +30,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 
 **Understand the price**
 - Graphs of the sell offer and buy order price for 1 hour, 1 day, 1 week and 1 month, with the margin after tax below
-- An 80% price range for the next hour or the next 24 hours
+- An 80% price range for the next hour or the next 24 hours, fitted and tested on past prices of over 100 items
 - Shows how an item usually moves under the current mayor, when past terms show a clear pattern
 
 **Follow your orders**
@@ -38,6 +38,9 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Shows your orders on screen while you play
 - Tracks your real profit after tax, per day and per item
 - Learns how fast your own orders fill and uses that for its estimates
+
+**Make it yours**
+- A settings menu for flip filters, hidden items, alert sounds, accent colors, the window size and more
 
 **Cleaner chat**
 - Replaces the bazaar messages with one short line each. Point at a line for the details, click it for the graph
@@ -98,7 +101,7 @@ Press **E** or **Esc** to close the terminal.
 | **Quantity** | Your purse divided by the item's price, at most what fits in one order. Check the fill time next to it: all your coins in a slow item can take days |
 | **inflated?** | The price is far above normal. A warning, not proof |
 | **wide gap** | The difference between buying and selling is unusually large and may shrink. Marked flips count half in the ranking |
-| **24 h (80%)** | About 80% of past prices ended inside this range. Odds, not a promise |
+| **24 h (80%)** | About 80% of past prices ended inside this range, and half of them in its darker part. Odds, not a promise |
 | **You buy, You sell, Paid** | Your own prices as lines in the graph |
 | **Best, Outbid, Claim, Expired** | The state of your order |
 | **2nd** | Only your own other order is better, so you are not outbid |

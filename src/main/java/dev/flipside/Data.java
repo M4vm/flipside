@@ -8,6 +8,9 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -59,11 +62,16 @@ final class Data {
 
 	private record Cached(List<Point> points, long expires) {}
 
+	/** The last filled week, only the item that is shown needs one. */
+	private record Filled(List<Point> week, List<Point> day, List<Point> points) {}
+
 	private static final Map<String, Cached> HISTORY = new ConcurrentHashMap<>();
 	private static final Set<String> PENDING = ConcurrentHashMap.newKeySet();
 	private static final LinkedBlockingDeque<Runnable> QUEUE = new LinkedBlockingDeque<>();
 	private static final ExecutorService HISTORY_WORKER = worker("flipside-history", QUEUE);
 	private static final ExecutorService LIVE_WORKER = worker("flipside-live", new LinkedBlockingDeque<>());
+	private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+	private static volatile Filled filled;
 	private static volatile Snapshot snapshot;
 	private static volatile List<Forecast.Term> terms;
 	private static volatile long termsNext;
@@ -169,6 +177,37 @@ final class Data {
 			else QUEUE.addLast(task);
 		}
 		return cached == null ? null : cached.points();
+	}
+
+	/**
+	 * The 1W history, or null while loading. Its last hours are often missing, up to 8 h of them, so they are taken from the 1D history
+	 * if that is loaded. A point of 2 hours is the first price of that time, just like the site's own ones.
+	 */
+	static List<Point> week(String id) {
+		List<Point> week = history(id, Range.WEEK, false);
+		Cached day = HISTORY.get(id + "|" + Range.DAY);
+		if (week == null || day == null) return week;
+		Filled last = filled;
+		if (last == null || last.week() != week || last.day() != day.points()) filled = last = new Filled(week, day.points(), fill(week, day.points()));
+		return last.points();
+	}
+
+	static List<Point> fill(List<Point> week, List<Point> day) {
+		if (week.isEmpty() || day.isEmpty()) return week;
+		List<Point> out = new ArrayList<>(week);
+		long after = Forecast.seconds(week.getLast().time()) / 7200, slot = after;
+		for (Point p : day) {
+			long s = Forecast.seconds(p.time()) / 7200;
+			if (s <= after) continue;
+			if (s == slot) {
+				Point first = out.getLast();
+				out.set(out.size() - 1, new Point(first.time(), first.price(), first.bid(), Math.max(first.high(), p.high()), Math.min(first.low(), p.low()), first.volume(), first.traded()));
+			} else {
+				out.add(new Point(SECONDS.format(LocalDateTime.ofEpochSecond(s * 7200, 0, ZoneOffset.UTC)), p.price(), p.bid(), p.high(), p.low(), p.volume(), p.traded()));
+				slot = s;
+			}
+		}
+		return out;
 	}
 
 	/** Two years of daily prices, or null while loading. */
