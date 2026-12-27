@@ -1,0 +1,161 @@
+<div align="center">
+
+# Flipside
+
+**A trading terminal for the Hypixel SkyBlock bazaar.**
+Finds good flips, shows the graphs behind them and keeps an eye on your orders.
+
+[![Release](https://img.shields.io/github/v/release/M4vm/flipside?color=5EE6C1&label=release)](https://github.com/M4vm/flipside/releases/latest)
+![Minecraft 26.2](https://img.shields.io/badge/Minecraft-26.2-5EE6C1)
+![Fabric](https://img.shields.io/badge/loader-Fabric-FFCC66)
+![Java 25](https://img.shields.io/badge/Java-25-A996FF)
+
+[Download](https://github.com/M4vm/flipside/releases/latest) · [Install](#install) · [How to use](#how-to-use) · [Settings](#settings) · [Report a problem](https://github.com/M4vm/flipside/issues)
+
+<img src="docs/images/terminal.png" alt="The Flipside terminal: ranked flips on the left, the price graph in the middle, the order book and plan on the right" width="900">
+
+</div>
+
+> [!IMPORTANT]
+> Flipside never places, claims or cancels orders, never clicks in menus and never fills in prices. One click of yours sends at most one command.
+> Hypixel does not approve mods, so **you use it at your own risk**.
+
+## Features
+
+**Find flips**
+- Ranks bazaar flips by coins per hour, using live prices, real trade volume, tax and how risky the price is
+- Tabs for bazaar, NPC and craft flips, a search for every bazaar item, and favorites
+- Works out the quantity, fill time and profit from your purse
+- Warns about prices that look inflated and margins that are unusually wide
+
+**Understand the price**
+- Graphs for 1 hour, 1 day, 1 week and 1 month, with the margin after tax below
+- An 80% price range for the next hour or the next 24 hours
+- Shows how an item usually moves under the current mayor, when past terms show a clear pattern
+
+**Follow your orders**
+- Tells you with a sound when you are outbid, how many items are ahead of you and how long they need
+- Shows your orders on screen while you play
+- Tracks your real profit after tax, per day and per item
+- Learns how fast your own orders fill and uses that for its estimates
+
+**Cleaner chat**
+- Replaces the bazaar messages with one short line each. Point at a line for the details, click it for the graph
+
+<div align="center">
+<img src="docs/images/chat.png" alt="Bazaar chat lines with item icons" width="620">
+<img src="docs/images/hover.png" alt="Details shown when pointing at a chat line" width="190">
+<br><br>
+<img src="docs/images/profit.png" alt="The profit page with a bar for each day" width="760">
+<br>
+<sub>The orders and profits in these pictures are made up.</sub>
+</div>
+
+## Install
+
+1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for **Minecraft 26.2**.
+2. Download [Fabric API](https://modrinth.com/mod/fabric-api) for 26.2.
+3. Download the Flipside jar from the [latest release](https://github.com/M4vm/flipside/releases/latest).
+4. Put both jars into your `mods` folder and start the game.
+
+The mod runs only on Minecraft 26.2 and needs Java 25. Opening items with `/bz` needs an active Booster Cookie.
+
+## How to use
+
+Press **B** on SkyBlock, or type `/flips`. You can change the key under *Options > Controls > Key Binds > Flipside*.
+
+1. Pick a flip on the left. The box on the bottom right shows the prices, quantity, fill time and profit.
+2. Click **Open in bazaar**. The mod searches for the item and frames it in the results. You click it and place the order yourself.
+3. If you get outbid, click **Orders** in the popup or the chat line to open your bazaar orders.
+
+Press **E** or **Esc** to close the terminal.
+
+> [!TIP]
+> Open your bazaar orders once in a while. The mod reads there how much of each order has traded, and picks up orders it hasn't seen.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `/flips` | Opens the terminal |
+| `/flips 25` | Plans with 25 million coins instead of your purse, until you restart |
+| `/flips purse` | Plans with your purse again |
+| `/flips npc`, `/flips craft` | Opens the NPC or craft tab |
+| `/flips item <name>` | Opens the terminal with that item |
+| `/flips profit` | Shows what your flips really earned |
+| `/flips orders` | Lists your watched orders, used slots and the daily limit |
+| `/flips manage` | Opens your bazaar orders |
+| `/flips mayor` | Shows the leading candidate and how prices moved in their past terms, during an election |
+| `/flips chat` | Switches the mod's chat lines off or on |
+| `/flips clear` | Forgets all watched orders |
+
+<details>
+<summary><b>What the terminal shows</b></summary>
+<br>
+
+| You see | It means |
+| --- | --- |
+| **Quantity** | Your purse divided by the item's price, at most what fits in one order. Check the fill time next to it: all your coins in a slow item can take days |
+| **inflated?** | The price is far above normal. A warning, not proof |
+| **wide gap** | The difference between buying and selling is unusually large and may shrink. Marked flips count half in the ranking |
+| **24 h (80%)** | About 80% of past prices ended inside this range. Odds, not a promise |
+| **You buy, You sell, Paid** | Your own prices as lines in the graph |
+| **Best, Outbid, Claim, Expired** | The state of your order |
+| **2nd** | Only your own other order is better, so you are not outbid |
+| Gold or white frame on a slot | Outbid, or ready to claim |
+
+- The button next to `+1H` and `+24H` changes how the range is drawn: `Bar`, `Brackets`, `Lines` or `Shaded`.
+- `On screen` hides or shows the order list in the top left corner while you play.
+- Some icons only look right while Hypixel's resource pack is loaded.
+
+</details>
+
+## Settings
+
+The settings are in `config/flipside.properties`, created on the first start.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `budget` | `purse` | `purse` plans with your purse, `coins` always uses the number below |
+| `coins` | `10000000` | Coins to plan with when the purse isn't used |
+| `slots` | `14` | How many order slots you have |
+| `tax` | `0.0125` | Your bazaar tax. The mod corrects it from your sell offers. The Derpy tax is added automatically |
+| `maxHours` | `2` | The ranking counts what trades within this many hours |
+| `minHourly` | `100` | Leaves out items that trade less than this per hour |
+| `risk` | `1.0` | How strongly jumpy prices lower an item's rank |
+| `maxZ` | `3.0` | Leaves out items priced too far above their usual price. Higher allows more |
+| `share` | `0.1` | The share of trades your orders are expected to get, until the mod has learned it |
+| `chat` | `true` | The mod's own bazaar chat lines |
+| `hud`, `hudX`, `hudY` | `true`, `4`, `4` | The order list on screen and its position |
+
+Your orders are saved in `config/flipside-state.json` and your profits in `config/flipside-profit.json`.
+
+## Good to know
+
+- This is an early release. The parts that read chat and the orders menu were mostly tested with recorded and made-up messages, so please [report](https://github.com/M4vm/flipside/issues) anything that looks wrong.
+- Profit only counts items that you both bought and sold on the bazaar while the mod was running.
+- Orders are not kept apart per SkyBlock profile. Opening the orders menu on another profile replaces the list.
+- Craft flips don't check whether you have unlocked the recipe.
+- The mod loads prices from the Hypixel API and SkyCofl. It only asks for items by their id and never sends your name, purse or orders.
+
+## Build it yourself
+
+You need JDK 25 and an internet connection.
+
+```sh
+git clone https://github.com/M4vm/flipside.git
+cd flipside
+./gradlew build        # Windows: gradlew.bat build
+```
+
+The jar ends up in `build/libs/`. The build also runs the offline tests.
+
+`tools/` has two Python scripts that work without the game: `bazaar_flips.py` ranks flips in the terminal, and `bazaar_predict.py` studies prices around events and mayors.
+
+## Credits
+
+- Price history: [SkyCofl](https://sky.coflnet.com/data)
+- Live prices, items and elections: [Hypixel API](https://api.hypixel.net/)
+- Craft recipes and some icons: [NotEnoughUpdates-REPO](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO), MIT, see [`recipes-LICENSE.txt`](src/main/resources/recipes-LICENSE.txt)
+
+Made by [M4vm](https://github.com/M4vm). Not affiliated with Hypixel, Mojang or Microsoft.

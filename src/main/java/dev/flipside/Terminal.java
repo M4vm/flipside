@@ -1,0 +1,1262 @@
+package dev.flipside;
+
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The trading terminal. It draws in its own coordinate space so it looks the same at any GUI scale.
+ * The only thing it ever sends to the server is one /bz command per click on an "open" button.
+ */
+public class Terminal extends Screen {
+	// neutral surfaces. Mint is the main button, the selection and rising prices, gold is coins and warnings, violet is the forecast and mayors
+	private static final int BG = 0xFF121315, BAR = 0xFF0D0E0F, CARD = 0xFF191A1D, RAISED = 0xFF25272B, LINE = 0xFF26282C;
+	private static final int TEXT = 0xFFE9EAEC, DIM = 0xFF9DA0A6, QUIET = 0xFF34373C;
+	private static final int UP = 0xFF5EE6C1, DOWN = 0xFFFF7A85, GOLD = 0xFFFFCC66, VIOLET = 0xFFA996FF;
+	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, PAD = 8, OUTBID = 34;
+	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
+	private static final double SIZE = 0.9; // share of the window the terminal covers
+
+	/** One of your prices, drawn as a line in the graph. */
+	private record Own(String label, double price) {}
+
+	private record Hit(int x, int y, int w, int h, Runnable action) {}
+
+	private final List<Hit> hits = new ArrayList<>();
+	private FlipsideClient.Kind kind;
+	private String selected;
+	private Data.Range range = Data.Range.DAY;
+	private int scroll;
+	private EditBox search; // has the keyboard only after a click on it, else the inventory key closes the terminal
+	private List<String> found = List.of(); // ids that match the search, worked out again for new text or prices
+	private String foundFor = "";
+	private Data.Snapshot foundIn;
+	private int mx, my; // the mouse, in the terminal's own units
+	private final Icons icons = new Icons();
+	private List<String> notes = List.of(); // mayor notes, worked out once in a while
+	private String notesFor;
+	private long notesAt;
+	private float scale = 1;
+	private int vw, vh, left, top; // size and position, in the terminal's own units
+
+	private static Terminal opened; // the terminal that sent the last /bz, to come back to if that fails
+	private static long openedAt;
+	private static boolean favorites; // the list shows your favorites. Kept while the game runs
+	private static final String[] STAR = {"...#...", "...#...", "#######", ".#####.", "..###..", ".##.##.", ".#...#."};
+	private String asked, cookieNote; // what to do by hand if the last command fails, set once it failed for lack of a Booster Cookie
+	private boolean profit; // the profit page is open in place of the graph
+
+	public Terminal(FlipsideClient.Kind kind) {
+		this(kind, false);
+	}
+
+	/** Opens with this item. */
+	Terminal(String id) {
+		this(FlipsideClient.Kind.FLIP, false);
+		selected = id;
+	}
+
+	Terminal(FlipsideClient.Kind kind, boolean profit) {
+		super(Component.literal("Flipside"));
+		this.kind = kind;
+		this.profit = profit;
+	}
+
+	@Override
+	protected void init() {
+		if (search == null) {
+			search = new EditBox(this.font, 0, 0, LEFT - 1 - 2 * PAD - 55, 9, Component.literal("Search items"));
+			search.setBordered(false);
+			search.setMaxLength(40);
+			search.setTextColor(TEXT);
+			search.setTextShadow(false);
+			search.setResponder(text -> scroll = 0);
+		}
+		addWidget(search);
+		FlipsideClient.scanIfStale(kind);
+	}
+
+	/** Minecraft would give the search the keyboard when the terminal was opened with a key. */
+	@Override
+	protected void setInitialFocus() {}
+
+	@Override
+	public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+		g.fill(0, 0, this.width, this.height, 0x99000000); // dim the game around the terminal
+	}
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+		// whole real pixels per unit, as large as still fits 800x450 in the window (720x405 for the terminal)
+		int pixels = this.minecraft.getWindow().getWidth();
+		int pixelsHigh = this.minecraft.getWindow().getHeight();
+		int zoom = Math.max(1, Math.min(pixels / 800, pixelsHigh / 450));
+		scale = (float) zoom * this.width / pixels;
+		vw = (int) Math.round(this.width / scale * SIZE);
+		vh = (int) Math.round(this.height / scale * SIZE);
+		left = Math.round((this.width / scale - vw) / 2);
+		top = Math.round((this.height / scale - vh) / 2);
+		mx = (int) Math.floor(mouseX / scale) - left;
+		my = (int) Math.floor(mouseY / scale) - top;
+
+		hits.clear();
+		g.pose().pushMatrix();
+		g.pose().scale(scale, scale);
+		g.pose().translate(left, top);
+		g.fill(-1, -1, vw + 1, vh + 1, LINE);
+		g.fill(0, 0, vw, vh, BG);
+		List<FlipsideClient.Entry> entries = FlipsideClient.entries(kind);
+		Data.Snapshot live = Data.live();
+		FlipsideClient.scanIfMissing(kind);
+		if (selected == null && !entries.isEmpty()) selected = entries.getFirst().flip().id();
+		topBar(g);
+		scanner(g, entries, live);
+		if (profit) profitPage(g, live);
+		else center(g, live);
+		side(g, entries, live);
+		bottomBar(g, live);
+		toast(g);
+		g.pose().popMatrix();
+	}
+
+	private void topBar(GuiGraphicsExtractor g) {
+		g.fill(0, 0, vw, TOP, BAR);
+		g.fill(0, TOP - 1, vw, TOP, LINE);
+		round(g, PAD, 8, 16, 16, RAISED);
+		line(g, PAD + 3, 20, PAD + 6, 15, UP);
+		line(g, PAD + 6, 15, PAD + 9, 18, UP);
+		line(g, PAD + 9, 18, PAD + 13, 12, UP);
+		text(g, "Flipside", PAD + 22, 12, TEXT);
+		chip(g, vw - PAD - 18, 7, 18, 18, "x", false, this::onClose);
+		// everything on one line with the buttons, from the right
+		int right = vw - PAD - 18 - 16, y = 12;
+		double used = FlipsideClient.orders().used();
+		String limit = String.format(Locale.US, "%.1fB of 15B", used / 1e9);
+		textRight(g, limit, right, y, TEXT);
+		right -= this.font.width(limit) + 8 + 64;
+		g.fill(right, y + 2, right + 64, y + 5, QUIET);
+		g.fill(right, y + 2, right + (int) (64 * Math.min(1, used / Orders.DAILY_LIMIT)), y + 5, TEXT);
+		right -= 8;
+		textRight(g, "Daily limit", right, y, DIM);
+		right -= this.font.width("Daily limit") + 16 + 48;
+		chip(g, right, 7, 48, 18, "Profit", profit, () -> profit = !profit);
+		right -= 16;
+		textRight(g, FlipsideClient.purse(), right, y, GOLD);
+		textRight(g, "Purse", right - this.font.width(FlipsideClient.purse()) - 6, y, DIM);
+	}
+
+	private void select(String id) {
+		selected = id;
+		profit = false;
+	}
+
+
+	private void scanner(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live) {
+		boolean tight = vh < 420; // small windows: less air, so that all rows still fit
+		int electionH = Market.election().candidates().isEmpty() ? 44 : tight ? 66 : 72, cardTop = vh - BOTTOM - PAD - electionH;
+		g.fill(LEFT - 1, TOP, LEFT, vh - BOTTOM, LINE);
+		int tabX = PAD;
+		for (FlipsideClient.Kind k : FlipsideClient.Kind.values()) {
+			String label = k == FlipsideClient.Kind.FLIP ? "Flips" : k == FlipsideClient.Kind.NPC ? "NPC" : "Craft";
+			chip(g, tabX, TOP + (tight ? 4 : 6), 35, tight ? 14 : 16, label, k == kind && !listing(), () -> {
+				kind = k;
+				favorites = false;
+				search.setValue("");
+				select(null);
+				scroll = 0;
+				FlipsideClient.scanIfStale(k);
+			});
+			tabX += 37;
+		}
+		textRight(g, listing() ? "Price, trades/h" : "Coins/h, 1 day", LEFT - 1 - PAD, TOP + (tight ? 7 : 11), DIM);
+		int barY = TOP + (tight ? 21 : 27), barH = tight ? 15 : 16;
+		boolean starOn = favorites && !searching();
+		chip(g, PAD, barY, 16, barH, "", starOn, () -> {
+			favorites = !starOn;
+			search.setValue("");
+			scroll = 0;
+		});
+		star(g, PAD + 4, barY + (barH - 7) / 2, starOn ? GOLD : DIM);
+		searchBar(g, PAD + 19, barY, LEFT - 1 - 2 * PAD - 19, barH);
+		// rows shrink on small windows so that all results fit without scrolling
+		int first = TOP + (tight ? 39 : 48), row = Math.max(20, Math.min(28, (cardTop - 4 - first) / ROWS / 4 * 4));
+		int gap = (row - 2) / 2, pad = (row - gap - 8) / 2;
+		Orders.Order beaten = beaten(); // the list makes room for the popup
+		int visible = Math.max(1, (cardTop - (beaten == null ? 0 : OUTBID + 4) - first) / row);
+		if (beaten != null) outbid(g, beaten, PAD, cardTop - 4 - OUTBID, LEFT - 1 - 2 * PAD);
+		election(g, PAD, cardTop, LEFT - 1 - 2 * PAD, electionH);
+		if (listing()) {
+			results(g, live, first, row, visible);
+			return;
+		}
+		scroll = Math.max(0, Math.min(scroll, entries.size() - visible));
+		int right = LEFT - 1 - PAD, textX = PAD + 24;
+		for (int i = 0; i < visible && i + scroll < entries.size(); i++) {
+			FlipsideClient.Entry e = entries.get(i + scroll);
+			Flips.Flip f = e.flip();
+			int y = first + i * row;
+			boolean on = f.id().equals(selected);
+			if (on || over(0, y, LEFT - 1, row)) g.fill(0, y, LEFT - 1, y + row, on ? RAISED : CARD);
+			if (on) g.fill(0, y, 2, y + row, UP);
+			slot(g, PAD, y + (row - 18) / 2, 18, icons.of(f.id()), 0);
+
+			List<Data.Point> day = Data.history(f.id(), Data.Range.DAY, false);
+			String score = compact(f.score());
+			textRight(g, score, right, y + pad, TEXT);
+			text(g, fit(e.name(), right - this.font.width(score) - 6 - textX - 10), textX + 10, y + pad, TEXT);
+			String margin = percent(f.profit() / f.buyAt()) + " ";
+			// NPC prices are fixed, so the sell offers don't matter there
+			Inflation.Check check = e.kind() == FlipsideClient.Kind.NPC ? null : check(live, f.id());
+			boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
+			text(g, margin, textX, y + pad + gap, DIM);
+			text(g, marked ? label(check) : Data.risk(day), textX + this.font.width(margin), y + pad + gap, marked ? GOLD : DIM);
+			spark(g, day, right - 72, y + pad + gap - 2, 28, 10);
+			if (day != null && !day.isEmpty()) {
+				double change = Data.change(day);
+				textRight(g, String.format(Locale.US, "%+.1f%%", change * 100), right, y + pad + gap, change >= 0 ? UP : DOWN);
+			}
+			hits.add(new Hit(0, y, LEFT, row, () -> select(f.id())));
+			starButton(g, f.id(), textX, y + pad);
+		}
+		if (entries.isEmpty()) {
+			String status = FlipsideClient.scanning() ? "Scanning, about 40 s"
+					: FlipsideClient.scanError() != null ? "Scan failed" : "Nothing good for " + compact(FlipsideClient.planning().coins()) + " coins";
+			text(g, status, PAD, first + 8, DIM);
+			if (FlipsideClient.scanError() != null) text(g, fit(FlipsideClient.scanError(), LEFT - 17), PAD, first + 20, DOWN);
+		}
+	}
+
+	/** True if the list shows items to look up, not the results of a scan. */
+	private boolean listing() {
+		return searching() || favorites;
+	}
+
+	private static void star(GuiGraphicsExtractor g, int x, int y, int color) {
+		for (int r = 0; r < 7; r++) {
+			for (int c = 0; c < 7; c++) if (STAR[r].charAt(c) == '#') g.fill(x + c, y + r, x + c + 1, y + r + 1, color);
+		}
+	}
+
+	/** Makes an item a favorite or not. Must be added after the row it is in, so that it gets the click. */
+	private void starButton(GuiGraphicsExtractor g, String id, int x, int y) {
+		boolean on = FlipsideClient.favorite(id), over = over(x - 2, y - 2, 11, 11);
+		star(g, x, y, on ? GOLD : over ? TEXT : QUIET);
+		hits.add(new Hit(x - 2, y - 2, 11, 11, () -> FlipsideClient.toggleFavorite(id)));
+	}
+
+	private boolean searching() {
+		return !search.getValue().isBlank();
+	}
+
+	private void searchBar(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+		int middle = y + h / 2;
+		box(g, x, y, w, h, over(x, y, w, h) ? RAISED : CARD, search.isFocused() ? DIM : QUIET);
+		hits.add(new Hit(x, y, w, h, () -> setFocused(search)));
+		// a magnifying glass
+		round(g, x + 6, middle - 4, 7, 7, DIM);
+		g.fill(x + 8, middle - 2, x + 11, middle + 1, CARD);
+		g.fill(x + 12, middle + 2, x + 14, middle + 4, DIM);
+		search.setX(x + 19);
+		search.setY(y + (h - 7) / 2);
+		if (search.getValue().isEmpty()) text(g, "Search all items", x + 21, y + (h - 7) / 2, DIM);
+		else chip(g, x + w - h, y, h, h, "x", false, () -> search.setValue(""));
+		search.extractRenderState(g, mx, my, 0);
+	}
+
+	/** Every bazaar item that matches the search, or your favorites, with live prices only: loading a history for each would take too long. */
+	private void results(GuiGraphicsExtractor g, Data.Snapshot live, int first, int row, int visible) {
+		if (live == null) {
+			text(g, "Prices loading", PAD, first + 8, DIM);
+			return;
+		}
+		if (live != foundIn || !search.getValue().equals(foundFor)) {
+			foundIn = live;
+			foundFor = search.getValue();
+			found = Data.search(live.idByName(), foundFor);
+		}
+		List<String> found = searching() ? this.found : FlipsideClient.favorites().stream().filter(live.prices()::containsKey)
+				.sorted(java.util.Comparator.comparing(Flips::shownName)).toList();
+		if (found.isEmpty()) text(g, searching() ? "No bazaar item with that name" : "Click the star next to an item", PAD, first + 8, DIM);
+		scroll = Math.max(0, Math.min(scroll, found.size() - visible));
+		int gap = (row - 2) / 2, pad = (row - gap - 8) / 2, right = LEFT - 1 - PAD, textX = PAD + 24;
+		for (int i = 0; i < visible && i + scroll < found.size(); i++) {
+			String id = found.get(i + scroll);
+			Market.Price p = live.prices().get(id);
+			int y = first + i * row;
+			boolean on = id.equals(selected);
+			if (on || over(0, y, LEFT - 1, row)) g.fill(0, y, LEFT - 1, y + row, on ? RAISED : CARD);
+			if (on) g.fill(0, y, 2, y + row, UP);
+			slot(g, PAD, y + (row - 18) / 2, 18, icons.of(id), 0);
+			String ask = compactPrice(p.ask());
+			textRight(g, ask, right, y + pad, TEXT);
+			text(g, fit(Flips.shownName(id), right - this.font.width(ask) - 6 - textX - 10), textX + 10, y + pad, TEXT);
+			double buyAt = p.bid() + 0.1;
+			text(g, percent(flipProfit(p) / buyAt) + " after tax", textX, y + pad + gap, DIM);
+			textRight(g, compact(Math.min(p.sellsPerHour(), p.buysPerHour())), right, y + pad + gap, DIM);
+			hits.add(new Hit(0, y, LEFT, row, () -> select(id)));
+			starButton(g, id, textX, y + pad);
+		}
+	}
+
+	/** Coins per item for a buy order and a sell offer at the live prices, after tax. */
+	private static double flipProfit(Market.Price p) {
+		return Flips.profit(p.ask(), p.bid(), FlipsideClient.tax());
+	}
+
+	private static Inflation.Check check(Data.Snapshot live, String id) {
+		Market.Price p = live == null ? null : live.prices().get(id);
+		return p == null ? null : Inflation.check(p.ask(), p.bid(), Data.history(id, Data.Range.WEEK, false));
+	}
+
+	private static String label(Inflation.Check check) {
+		return check.level() == Inflation.Level.INFLATED ? "inflated?" : "wide gap";
+	}
+
+	private void election(GuiGraphicsExtractor g, int x, int y, int w, int h) {
+		Market.Election e = Market.election();
+		String event = Data.nextEvent(System.currentTimeMillis() / 1000);
+		box(g, x, y, w, h, CARD, LINE);
+		if (e.candidates().isEmpty()) {
+			text(g, "In office", x + 8, y + 6, DIM);
+			textRight(g, "Next event", x + w - 8, y + 6, DIM);
+			textRight(g, event, x + w - 8, y + 18, TEXT);
+			if (e.taxMultiplier() > 1) textRight(g, "4x tax", x + w - 8, y + 30, DOWN);
+			text(g, fit(e.mayor() == null ? "Loading" : "Mayor " + e.mayor(), w - 22 - this.font.width(event)), x + 8, y + 18, TEXT);
+			if (e.minister() != null) text(g, "Minister " + e.minister(), x + 8, y + 30, DIM);
+			return;
+		}
+		text(g, "Election votes", x + 8, y + 6, DIM);
+		textRight(g, event, x + w - 8, y + 6, TEXT);
+		for (int i = 0; i < Math.min(3, e.candidates().size()); i++) {
+			Market.Candidate c = e.candidates().get(i);
+			int cy = y + 20 + i * ((h - 24) / 3);
+			text(g, c.name(), x + 8, cy, TEXT);
+			textRight(g, Math.round(c.share() * 100) + "%", x + w - 8, cy, TEXT);
+			g.fill(x + 8, cy + 10, x + w - 8, cy + 12, QUIET);
+			g.fill(x + 8, cy + 10, x + 8 + (int) ((w - 16) * c.share()), cy + 12, i == 0 ? VIOLET : DIM);
+		}
+	}
+
+	/** What your finished flips earned: totals, a bar per day and a line per item. */
+	private void profitPage(GuiGraphicsExtractor g, Data.Snapshot live) {
+		Ledger ledger = FlipsideClient.orders().ledger;
+		int x = LEFT + PAD, w = vw - LEFT - RIGHT - 2 * PAD, y = TOP + 8;
+		double[] days = ledger.days(14, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
+		double week = 0;
+		for (int i = 7; i < 14; i++) week += days[i];
+		String[] labels = {"Profit today", "Last 7 days", "All time"};
+		double[] sums = {days[13], week, ledger.total()};
+		for (int i = 0; i < 3; i++) {
+			int cx = x + i * w / 3;
+			text(g, labels[i], cx, y + 2, DIM);
+			g.pose().pushMatrix();
+			g.pose().translate(cx, y + 14);
+			g.pose().scale(2, 2);
+			text(g, signed(sums[i]), 0, 0, i > 0 || sums[i] == 0 ? TEXT : sums[i] > 0 ? UP : DOWN);
+			g.pose().popMatrix();
+		}
+		y += 40;
+
+		int h = 100, plot = y + 20, plotH = h - 34;
+		box(g, x, y, w, h, CARD, LINE);
+		double high = 0, low = 0;
+		for (double d : days) {
+			high = Math.max(high, d);
+			low = Math.min(low, d);
+		}
+		double span = Math.max(1, high - low);
+		int zero = plot + (int) (high / span * plotH), step = (w - 12) / 14;
+		String title = "Profit per day";
+		java.time.LocalDate today = java.time.LocalDate.now();
+		for (int i = 0; i < 14; i++) {
+			int bx = x + 6 + i * step, end = plot + (int) ((high - days[i]) / span * plotH);
+			java.time.LocalDate day = today.minusDays(13 - i);
+			boolean over = over(bx, y, step, h);
+			if (over) title = day + "  " + signed(days[i]);
+			g.fill(bx + 3, Math.min(zero, end), bx + step - 3, Math.max(zero, end), days[i] >= 0 ? UP : DOWN);
+			String label = String.valueOf(day.getDayOfMonth());
+			text(g, label, bx + (step - this.font.width(label)) / 2, y + h - 11, over || i == 13 ? TEXT : DIM);
+		}
+		g.fill(x + 6, zero, x + w - 6, zero + 1, QUIET);
+		text(g, title, x + 6, y + 6, DIM);
+		y += h + 10;
+
+		// notes at the bottom, the list gets the rest
+		List<String> notes = new ArrayList<>();
+		if (ledger.unsold() > 0) notes.add("Bought on the bazaar and not sold there yet: " + compact(ledger.unsold()));
+		if (ledger.unpriced() > 0) notes.add("Not counted, sold without a known buy price: " + compact(ledger.unpriced()));
+		if (ledger.measuredHours() > 0) {
+			Ledger.Speeds speeds = ledger.speeds(FlipsideClient.share());
+			notes.add(String.format(Locale.US, "Your share of trades: %.0f%% buying, %.0f%% selling", speeds.buy() * 100, speeds.sell() * 100));
+		}
+		int bottom = vh - BOTTOM - PAD - notes.size() * 11;
+		for (int i = 0; i < notes.size(); i++) text(g, fit(notes.get(i), w), x, bottom + 2 + i * 11, DIM);
+
+		List<Ledger.Item> items = ledger.items();
+		if (items.isEmpty()) {
+			text(g, fit("Flips show up here once you claim the coins of a sell offer", w), x, y, DIM);
+			return;
+		}
+		text(g, "Item", x, y, DIM);
+		textRight(g, "Flips", x + w - 130, y, DIM);
+		textRight(g, "Usual time", x + w - 62, y, DIM);
+		textRight(g, "Profit", x + w, y, DIM);
+		y += 12;
+		for (int i = 0; i < items.size() && y + 18 <= bottom; i++, y += 18) {
+			Ledger.Item item = items.get(i);
+			String id = live == null ? null : live.idByName().get(item.name());
+			if (id != null && over(x, y, w, 18)) g.fill(x, y, x + w, y + 18, CARD);
+			slot(g, x, y + 1, 16, id == null ? ItemStack.EMPTY : icons.of(id), 0);
+			text(g, fit(item.name(), w - 186), x + 22, y + 5, TEXT);
+			textRight(g, String.valueOf(item.flips()), x + w - 130, y + 5, TEXT);
+			textRight(g, String.format(Locale.US, "%.1f h", item.hours()), x + w - 62, y + 5, TEXT);
+			textRight(g, signed(item.profit()), x + w, y + 5, item.profit() >= 0 ? UP : DOWN);
+			if (id != null) hits.add(new Hit(x, y, w, 18, () -> select(id)));
+		}
+	}
+
+	private void center(GuiGraphicsExtractor g, Data.Snapshot live) {
+		int x = LEFT + PAD, w = vw - LEFT - RIGHT - 2 * PAD, top = TOP, nameX = x + 44;
+		if (selected == null) {
+			text(g, "Pick an item on the left", x, top + 12, DIM);
+		}
+		Market.Price price = live == null || selected == null ? null : live.prices().get(selected);
+		List<Data.Point> points = selected == null ? null : Data.history(selected, range, true);
+		Inflation.Check check = selected == null ? null : check(live, selected);
+		boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
+		if (selected != null) {
+			slot(g, x, top + 8, 36, icons.of(selected), 0);
+			starButton(g, selected, nameX, top + 10);
+			text(g, fit(Flips.shownName(selected), w - 44 - 138), nameX + 10, top + 10, TEXT);
+			if (price != null) {
+				String ask = price(price.ask());
+				g.pose().pushMatrix();
+				g.pose().translate(nameX, top + 24);
+				g.pose().scale(2, 2);
+				text(g, ask, 0, 0, TEXT);
+				g.pose().popMatrix();
+				double change = Data.change(points);
+				String moved = String.format(Locale.US, "%+.1f%% %s", change * 100, range.label);
+				int after = nameX + this.font.width(ask) * 2 + 8;
+				text(g, moved, after, top + 31, change >= 0 ? UP : DOWN);
+				if (marked) {
+					String badge = check.level() == Inflation.Level.INFLATED ? "Possibly inflated" : "Unusually wide gap";
+					after += this.font.width(moved) + 8;
+					text(g, badge, after, top + 31, GOLD);
+				}
+			}
+		}
+		int chipX = x + w - 4 * 30 + 3;
+		for (Data.Range r : Data.Range.values()) {
+			chip(g, chipX, top + 8, 27, 16, r.label, r == range, () -> range = r);
+			chipX += 30;
+		}
+
+		Forecast.Span span = FlipsideClient.forecastSpan();
+		Forecast.Range forecast = null, margin = null;
+		if (price != null) {
+			List<Data.Point> past = Data.history(selected, span == Forecast.Span.HOUR ? Data.Range.DAY : Data.Range.WEEK, false);
+			forecast = span == Forecast.Span.HOUR ? Forecast.hour(price.ask(), past) : check == null ? null : Forecast.range(price.ask(), past, check);
+			margin = Forecast.margin(span, price.ask(), price.bid(), FlipsideClient.tax(), past);
+		}
+		boolean shown = FlipsideClient.forecastShown();
+		Forecast.Style style = FlipsideClient.forecastStyle();
+		int lineY = top + 54;
+		boolean driftHidden = false;
+		if (price != null) {
+			// the first line shares its row with the forecast buttons
+			int room = w - 8, styleW = this.font.width(style.label) + 8;
+			for (Forecast.Span s : new Forecast.Span[] {Forecast.Span.DAY, Forecast.Span.HOUR}) {
+				int chipW = this.font.width(s.button) + 7;
+				boolean on = shown && s == span;
+				chip(g, x + room + 8 - chipW, top + 51, chipW, 14, s.button, on, () -> FlipsideClient.setForecast(!on, s, style));
+				room -= chipW + 3;
+			}
+			if (shown) {
+				chip(g, x + room + 8 - styleW, top + 51, styleW, 14, style.label, false, () -> FlipsideClient.setForecast(true, span, style.next()));
+				room -= styleW;
+				if (forecast == null) {
+					text(g, fit(span == Forecast.Span.HOUR ? "No 1 h range without a day of history" : "No 24 h range without a week of history", room), x, lineY, DIM);
+				} else if (style == Forecast.Style.BAR) {
+					driftHidden = !rangeBar(g, forecast, price.ask(), x, lineY, room);
+				} else {
+					int last = Forecast.STEPS - 1;
+					String prices = compactPrice(forecast.low()[last]) + " - " + compactPrice(forecast.high()[last]), to = compactPrice(forecast.middle()[last]);
+					// the longest text that fits
+					String[] texts = forecast.drifts() ? new String[] {span.label + ": " + prices + " (80%), may drift to " + to, prices + ", drift to " + to}
+							: new String[] {span.label + ": " + prices + " (80%), no clear direction", span.label + ": " + prices + " (80%)"};
+					text(g, this.font.width(texts[0]) <= room ? texts[0] : fit(texts[1], room), x, lineY, DIM);
+				}
+				lineY += 13;
+			}
+			if (points != null) {
+				for (String note : mayorNotes(price.ask())) {
+					boolean first = lineY == top + 54;
+					text(g, fit(note, first ? room : w), x, lineY, VIOLET);
+					lineY += first ? 13 : 11;
+				}
+			}
+			lineY = Math.max(lineY, top + 67);
+		}
+
+		if (marked) {
+			String event = Data.nextEvent(System.currentTimeMillis() / 1000);
+			List<String> reasons = Inflation.reasons(check, price.ask(), Data.history(selected, Data.Range.MONTH, false), live.books().get(selected),
+					price.buysPerHour(), event.endsWith(" now") ? event.substring(0, event.length() - 4) : null);
+			if (driftHidden) {
+				reasons = new ArrayList<>(reasons);
+				reasons.addFirst("May drift to " + compactPrice(forecast.middle()[Forecast.STEPS - 1]));
+			}
+			// next to each other while they fit
+			int at = x;
+			for (String reason : reasons) {
+				if (at > x && at + this.font.width(reason) > x + w) {
+					at = x;
+					lineY += 11;
+				}
+				text(g, fit(reason, w), at, lineY, DIM);
+				at += this.font.width(reason) + 14;
+			}
+			lineY += 13;
+		}
+
+		int ordersHeight = 84;
+		int chartY = lineY + 1, chartH = vh - BOTTOM - ordersHeight - chartY;
+		// a day ahead would squash the graph of one hour
+		boolean drawn = shown && style != Forecast.Style.BAR && (range != Data.Range.HOUR || span == Forecast.Span.HOUR);
+		chart(g, points, check, drawn ? forecast : null, shown ? margin : null, style, price, ownPrices(live), x, chartY, w, chartH);
+		orderList(g, live, x, chartY + chartH + 8, w, ordersHeight - 12);
+	}
+
+	private List<String> mayorNotes(double ask) {
+		long now = System.currentTimeMillis();
+		if (!selected.equals(notesFor) || now - notesAt > 3000) {
+			notes = Forecast.mayorNotes(Market.election(), Data.terms(), Data.years(selected), now / 1000, ask);
+			notesFor = selected;
+			notesAt = now;
+		}
+		return notes;
+	}
+
+	/** Your open orders for the selected item, and what you paid for the ones you still have. */
+	private List<Own> ownPrices(Data.Snapshot live) {
+		List<Own> out = new ArrayList<>();
+		if (live == null || selected == null) return out;
+		String name = null;
+		for (Orders.Order o : FlipsideClient.orders().open) {
+			if (!selected.equals(live.idByName().get(o.name))) continue;
+			name = o.name;
+			Own own = new Own(o.buy ? "You buy" : "You sell", o.price);
+			if (!out.contains(own)) out.add(own);
+		}
+		double paid = FlipsideClient.orders().ledger.paid(name == null ? Flips.shownName(selected) : name);
+		// a buy order that is partly claimed already has its line
+		if (paid > 0 && out.stream().noneMatch(o -> Math.abs(o.price() / paid - 1) < 0.0005)) out.add(new Own("Paid", paid));
+		out.sort(java.util.Comparator.comparingDouble(Own::price).reversed());
+		return out;
+	}
+
+	private void chart(GuiGraphicsExtractor g, List<Data.Point> points, Inflation.Check check, Forecast.Range forecast,
+			Forecast.Range margin, Forecast.Style style, Market.Price price, List<Own> own, int x, int y, int w, int h) {
+		int whole = h, strip = h >= 140 && price != null && points != null && !points.isEmpty() ? 48 : 0;
+		if (strip > 0) h -= strip + 4;
+		box(g, x, y, w, h, CARD, LINE);
+		if (points == null || points.isEmpty()) {
+			text(g, selected == null ? "" : points == null ? "Loading history" : "No history for this item", x + 8, y + 8, DIM);
+			return;
+		}
+		// the forecast gets its own part on the right, always as wide
+		int ahead = forecast == null ? 0 : style == Forecast.Style.BRACKETS ? 24 * BRACKETS.length
+				: style == Forecast.Style.LINES ? Math.max(50, (w - 60) * 14 / 100) : (w - 60) * 28 / 100;
+		int past = w - 60 - ahead;
+		List<Data.Candle> candles = Data.candles(points, past / 6);
+		double low = Double.MAX_VALUE, high = 0, most = 1;
+		for (Data.Candle c : candles) {
+			low = Math.min(low, c.low());
+			high = Math.max(high, c.high());
+			most = Math.max(most, c.volume());
+		}
+		double pad = Math.max((high - low) * 0.08, high * 0.002);
+		low = Math.max(0, low - pad);
+		high += pad;
+		// make room for the range, but never so much that the candles become unreadable
+		double room = (high - low) * 1.5;
+		if (price != null) {
+			for (Own o : own) {
+				// one that is too far away gets an arrow at the edge instead
+				if (o.price() < low && o.price() > low - room) low = o.price() - pad;
+				if (o.price() > high && o.price() < high + room) high = o.price() + pad;
+			}
+		}
+		if (forecast != null) {
+			double lowest = price.ask(), highest = price.ask();
+			for (int i = 0; i < Forecast.STEPS; i++) {
+				lowest = Math.min(lowest, forecast.low()[i]);
+				highest = Math.max(highest, forecast.high()[i]);
+			}
+			// the price now always fits, even right after a jump
+			low = Math.min(Math.min(low, price.ask() * 0.995), Math.max(lowest, low - room));
+			high = Math.max(Math.max(high, price.ask() * 1.005), Math.min(highest, high + room));
+		}
+		// a line of text above the candles, so nothing has to be written over them
+		int volumeH = h / 5, plot = y + 20, priceH = h - volumeH - 28;
+		int[] tags = new int[own.size()]; // where the texts for your prices go, without touching each other
+		for (int i = 0; i < tags.length; i++) {
+			double at = own.get(i).price();
+			tags[i] = Math.max(plot + clamp((high - at) / (high - low), priceH) - 4, i == 0 ? 0 : tags[i - 1] + 11);
+			// under the candles, so a price that stands still can be seen on it
+			if (at >= low && at <= high) g.fill(x + 1, tagLine(at, low, high, plot, priceH), x + w - 52, tagLine(at, low, high, plot, priceH) + 1, 0xC0E9EAEC);
+		}
+		for (int i = 0; i <= 4; i++) {
+			int gy = plot + priceH * i / 4;
+			g.fill(x + 1, gy, x + w - 52, gy + 1, LINE);
+			if (java.util.Arrays.stream(tags).allMatch(t -> Math.abs(t - (gy - 3)) > 9)) textRight(g, compactPrice(high - (high - low) * i / 4), x + w - 4, gy - 3, DIM);
+		}
+		if (check != null) {
+			// shade prices that count as inflated, and dash the normal price
+			if (check.level() == Inflation.Level.INFLATED && check.cutoff() < high) {
+				int from = plot + (int) (Math.min(1, (high - check.cutoff()) / (high - low)) * priceH);
+				g.fill(x + 1, plot, x + w - 52, from, 0x24FFCC66);
+			}
+			if (check.normal() > low && check.normal() < high) {
+				int at = plot + (int) ((high - check.normal()) / (high - low) * priceH);
+				for (int dash = x + 4; dash < x + w - 56; dash += 7) g.fill(dash, at, dash + 4, at + 1, check.level() == Inflation.Level.NORMAL ? 0xFF5C6066 : 0xB0FFCC66);
+			}
+		}
+		int split = x + 4 + past;
+		if (forecast != null) {
+			g.fill(split, plot, split + 1, plot + priceH, 0x60A996FF);
+			if (style == Forecast.Style.BRACKETS) brackets(g, forecast, split, plot, priceH, y + h - 10, low, high);
+			else fan(g, forecast, price.ask(), split, ahead, plot, priceH, low, high, style == Forecast.Style.SHADED);
+		}
+		double step = (double) past / candles.size();
+		int body = Math.max(1, (int) step - 2);
+		for (int i = 0; i < candles.size(); i++) {
+			Data.Candle c = candles.get(i);
+			int cx = x + 4 + (int) (i * step);
+			int color = c.close() >= c.open() ? UP : DOWN;
+			int yHigh = plot + (int) ((high - c.high()) / (high - low) * priceH);
+			int yLow = plot + (int) ((high - c.low()) / (high - low) * priceH);
+			int yOpen = plot + (int) ((high - c.open()) / (high - low) * priceH);
+			int yClose = plot + (int) ((high - c.close()) / (high - low) * priceH);
+			g.fill(cx + body / 2, yHigh, cx + body / 2 + 1, yLow + 1, color);
+			g.fill(cx, Math.min(yOpen, yClose), cx + body, Math.max(yOpen, yClose) + 1, color);
+			int bar = (int) (c.volume() / most * (volumeH - 4));
+			g.fill(cx, y + h - 3 - bar, cx + body, y + h - 3, QUIET);
+		}
+		ownTags(g, own, tags, x, w, low, high);
+		textRight(g, "Supply", x + w - 4, y + h - 11, DIM);
+		int index = (int) ((mx - x - 4) / step);
+		boolean inside = my >= y && my < y + whole, over = inside;
+		String title = "Sell offer price", more = "";
+		if (inside && forecast != null && mx >= split && mx < split + ahead) {
+			int i = style == Forecast.Style.BRACKETS ? BRACKETS[(mx - split) / 24] : (mx - split) * Forecast.STEPS / ahead;
+			title = "In " + forecast.span().ahead(i);
+			more = "80% range " + price(forecast.low()[i]) + " - " + price(forecast.high()[i]);
+		} else if (inside && mx >= x + 4 && index >= 0 && index < candles.size()) {
+			Data.Candle c = candles.get(index);
+			String when = c.time().replace('T', ' ');
+			// the prices you would place orders at, as in the plan card
+			title = (when.length() >= 16 ? when.substring(5, 16) + " UTC" : when) + "  Sell offer " + price(c.close() - 0.1);
+			more = c.bid() > 0 ? "Buy order " + price(c.bid() + 0.1) : "";
+		} else {
+			inside = false;
+		}
+		if (inside) g.fill(mx, plot, mx + 1, y + h - 1, 0x55FFFFFF);
+		text(g, title, x + 6, y + 6, inside ? TEXT : DIM);
+		int moreX = x + 6 + this.font.width(title) + 10;
+		text(g, fit(more, x + w - 6 - moreX), moreX, y + 6, DIM);
+		if (forecast != null && !inside) text(g, style == Forecast.Style.SHADED ? "Next " + forecast.span().label : forecast.span().label, split, y + 6, VIOLET);
+		if (strip > 0) marginStrip(g, candles, margin, forecast != null, style, price, x, y + h + 4, w, strip, step, split, ahead, over);
+	}
+
+	private static int tagLine(double price, double low, double high, int plot, int priceH) {
+		return plot + clamp((high - price) / (high - low), priceH);
+	}
+
+	/** Names your prices on the left and puts them on the scale. An arrow means the price is off the graph. */
+	private void ownTags(GuiGraphicsExtractor g, List<Own> own, int[] tags, int x, int w, double low, double high) {
+		int right = x + w - 52;
+		for (int i = 0; i < tags.length; i++) {
+			Own o = own.get(i);
+			boolean above = o.price() > high, below = o.price() < low;
+			int tag = tags[i], labelW = this.font.width(o.label());
+			g.fill(x + 1, tag - 1, x + 7 + labelW, tag + 9, CARD);
+			text(g, o.label(), x + 4, tag, TEXT);
+			if (above || below) {
+				for (int k = 0; k < 3; k++) g.fill(x + 10 + labelW + k, tag + (below ? 2 + k : 4 - k), x + 15 + labelW - k, tag + (below ? 3 + k : 5 - k), TEXT);
+			}
+			g.fill(right, tag - 1, x + w - 1, tag + 9, TEXT);
+			textRight(g, compactPrice(o.price()), x + w - 4, tag, BG);
+		}
+	}
+
+	/** What one item earned after tax at the prices of each moment, under the same times as the graph. */
+	private void marginStrip(GuiGraphicsExtractor g, List<Data.Candle> candles, Forecast.Range margin, boolean drawn, Forecast.Style style,
+			Market.Price price, int x, int y, int w, int h, double step, int split, int ahead, boolean over) {
+		box(g, x, y, w, h, CARD, LINE);
+		double tax = FlipsideClient.tax(), now = Flips.profit(price.ask(), price.bid(), tax), low = now, high = now;
+		double[] past = candles.stream().mapToDouble(c -> c.bid() > 0 ? Flips.profit(c.close(), c.bid(), tax) : Double.NaN).toArray();
+		double[] known = java.util.Arrays.stream(past).filter(v -> !Double.isNaN(v)).toArray();
+		for (double v : known) {
+			low = Math.min(low, v);
+			high = Math.max(high, v);
+		}
+		drawn &= margin != null;
+		if (drawn) {
+			double room = Math.max(high - low, Math.abs(now) * 0.02) * 1.5;
+			low = Math.min(low, Math.max(java.util.Arrays.stream(margin.low()).min().orElse(low), low - room));
+			high = Math.max(high, Math.min(java.util.Arrays.stream(margin.high()).max().orElse(high), high + room));
+		}
+		double pad = Math.max((high - low) * 0.05, 0.05);
+		low -= pad;
+		high += pad;
+		int plot = y + 16, plotH = h - 21;
+		textRight(g, coins(high), x + w - 4, plot - 3, DIM);
+		textRight(g, coins(low), x + w - 4, plot + plotH - 5, DIM);
+		if (low < 0 && high > 0) {
+			int zero = plot + clamp(high / (high - low), plotH);
+			g.fill(x + 1, zero, x + w - 52, zero + 1, 0x80FF7A85);
+		}
+		double usual = known.length == 0 ? Double.NaN : Flips.median(known);
+		if (known.length > 0) {
+			int at = plot + clamp((high - usual) / (high - low), plotH);
+			for (int dash = x + 4; dash < split; dash += 7) g.fill(dash, at, Math.min(split, dash + 4), at + 1, 0xFF5C6066);
+		}
+		int lastX = -1, lastY = 0;
+		for (int i = 0; i < past.length; i++) {
+			if (Double.isNaN(past[i])) continue;
+			int px = x + 4 + (int) (i * step + step / 2), py = plot + clamp((high - past[i]) / (high - low), plotH);
+			// across, then up or down
+			if (lastX >= 0) {
+				g.fill(lastX, lastY, px, lastY + 1, past[i] < 0 ? DOWN : GOLD);
+				g.fill(px, Math.min(lastY, py), px + 1, Math.max(lastY, py) + 1, past[i] < 0 ? DOWN : GOLD);
+			}
+			lastX = px;
+			lastY = py;
+		}
+		if (drawn) {
+			g.fill(split, plot, split + 1, plot + plotH, 0x60A996FF);
+			if (style == Forecast.Style.BRACKETS) brackets(g, margin, split, plot, plotH, -1, low, high);
+			else fan(g, margin, now, split, ahead, plot, plotH, low, high, style == Forecast.Style.SHADED);
+		}
+		int index = (int) ((mx - x - 4) / step);
+		String title = "Margin", value = coins(now), more = known.length == 0 ? "" : "usually " + coins(usual);
+		if (margin != null) {
+			int last = Forecast.STEPS - 1;
+			more = margin.span().label + ": " + coins(margin.low()[last]) + " to " + coins(margin.high()[last]) + " (80%)";
+			String drift = margin.drifts() ? ", may drift to " + coins(margin.middle()[last]) : "";
+			if (this.font.width(title + value + more + drift) + 21 <= w - 52) more += drift;
+		}
+		if (over && drawn && mx >= split && mx < split + ahead) {
+			int i = style == Forecast.Style.BRACKETS ? BRACKETS[(mx - split) / 24] : (mx - split) * Forecast.STEPS / ahead;
+			title = "Margin in " + margin.span().ahead(i);
+			value = coins(margin.low()[i]) + " to " + coins(margin.high()[i]);
+			more = "80% range";
+		} else if (over && mx >= x + 4 && index >= 0 && index < past.length) {
+			title = "Margin then";
+			value = Double.isNaN(past[index]) ? "-" : coins(past[index]);
+			more = known.length == 0 ? "" : "usually " + coins(usual);
+		} else {
+			over = false;
+		}
+		if (over) g.fill(mx, plot - 2, mx + 1, y + h - 1, 0x55FFFFFF);
+		text(g, title, x + 6, y + 4, DIM);
+		int at = x + 6 + this.font.width(title) + 5;
+		text(g, value, at, y + 4, TEXT);
+		at += this.font.width(value) + 10;
+		text(g, fit(more, x + w - 52 - at), at, y + 4, DIM);
+	}
+
+	/**
+	 * The range on one line: its ends are the 80% range, the white mark is the price now, the gold arrow where an
+	 * inflated price may drift. Pointing along the line goes through the hours. Returns false if that price didn't fit.
+	 */
+	private boolean rangeBar(GuiGraphicsExtractor g, Forecast.Range f, double ask, int x, int y, int w) {
+		// the texts keep their space while the hours change, so the line doesn't jump
+		int before = 0, after = 0;
+		double from = ask, to = ask;
+		for (int i = 0; i < Forecast.STEPS; i++) {
+			before = Math.max(before, this.font.width(compactPrice(f.low()[i])));
+			after = Math.max(after, this.font.width(compactPrice(f.high()[i])));
+			from = Math.min(from, f.low()[i]);
+			to = Math.max(to, f.high()[i]);
+		}
+		int start = x + this.font.width("60 min (80%)") + 8 + before + 5, length = x + w - after - 5 - start;
+		int driftW = this.font.width("may drift to 00,000.0") + 8;
+		boolean driftFits = f.drifts() && length - driftW >= 60;
+		if (driftFits) length -= driftW;
+		boolean over = my >= y - 2 && my < y + 10 && mx >= start && mx < start + length;
+		int i = over ? (mx - start) * Forecast.STEPS / length : Forecast.STEPS - 1;
+
+		double unit = (length - 1) / (to - from);
+		int a = start + (int) ((f.low()[i] - from) * unit), b = start + (int) ((f.high()[i] - from) * unit);
+		int now = start + (int) ((ask - from) * unit), middle = start + (int) ((f.middle()[i] - from) * unit);
+		text(g, f.span().ahead(i) + " (80%)", x, y, over ? TEXT : DIM);
+		textRight(g, compactPrice(f.low()[i]), start - 5, y, TEXT);
+		text(g, compactPrice(f.high()[i]), start + length + 5, y, TEXT);
+		if (driftFits) text(g, "may drift to " + compactPrice(f.middle()[i]), start + length + 5 + after + 8, y, GOLD);
+		g.fill(start, y + 3, start + length, y + 4, LINE);
+		g.fill(a, y + 2, b + 1, y + 5, 0x70A996FF);
+		g.fill(a, y, a + 1, y + 7, VIOLET);
+		g.fill(b, y, b + 1, y + 7, VIOLET);
+		if (now - middle > 3) {
+			g.fill(middle, y + 3, now, y + 4, GOLD);
+			for (int k = 0; k < 3; k++) g.fill(middle + k, y + 3 - k, middle + k + 1, y + 4 + k, GOLD);
+		}
+		g.fill(now - 1, y, now + 2, y + 7, TEXT);
+		return driftFits || !f.drifts();
+	}
+
+	/** One bracket each for 6, 12 and 24 h, or 15, 30 and 60 min. An end that doesn't fit the scale is left open. No labels if labelY is negative. */
+	private void brackets(GuiGraphicsExtractor g, Forecast.Range f, int x, int y, int h, int labelY, double low, double high) {
+		for (int k = 0; k < BRACKETS.length; k++) {
+			int i = BRACKETS[k], cx = x + 12 + k * 24;
+			int top = y + clamp((high - f.high()[i]) / (high - low), h), bottom = y + clamp((high - f.low()[i]) / (high - low), h);
+			int middle = y + clamp((high - f.middle()[i]) / (high - low), h);
+			g.fill(cx, top, cx + 1, bottom + 1, 0xB0A996FF);
+			if (f.high()[i] <= high) g.fill(cx - 4, top, cx + 5, top + 1, VIOLET);
+			if (f.low()[i] >= low) g.fill(cx - 4, bottom, cx + 5, bottom + 1, VIOLET);
+			g.fill(cx - 1, middle - 1, cx + 2, middle + 2, f.drifts() ? GOLD : TEXT);
+			String label = f.span().ahead(i).replace(" h", "h").replace(" min", "m");
+			if (labelY >= 0) text(g, label, cx - this.font.width(label) / 2 + 1, labelY, DIM);
+		}
+	}
+
+	/** The range widening from the current price: two lines with a dashed middle, or filled in without the lines. */
+	private static void fan(GuiGraphicsExtractor g, Forecast.Range f, double ask, int x, int w, int y, int h, double low, double high,
+			boolean filled) {
+		int lastTop = y + clamp((high - ask) / (high - low), h), lastBottom = lastTop;
+		for (int i = 1; i < w; i++) {
+			double at = (double) i / w * Forecast.STEPS, up = between(ask, f.high(), at), down = between(ask, f.low(), at);
+			int top = y + clamp((high - up) / (high - low), h), bottom = y + clamp((high - down) / (high - low), h);
+			if (filled) {
+				g.fill(x + i, top, x + i + 1, bottom + 1, 0x30A996FF);
+			} else {
+				// joined to the column before. Nothing is drawn past the price scale
+				if (up <= high) g.fill(x + i, Math.min(top, lastTop), x + i + 1, Math.max(top, lastTop) + 1, 0xB0A996FF);
+				if (down >= low) g.fill(x + i, Math.min(bottom, lastBottom), x + i + 1, Math.max(bottom, lastBottom) + 1, 0xB0A996FF);
+			}
+			lastTop = top;
+			lastBottom = bottom;
+			int middle = y + clamp((high - between(ask, f.middle(), at)) / (high - low), h);
+			if (i % 7 < 4) g.fill(x + i, middle, x + i + 1, middle + 1, VIOLET);
+		}
+	}
+
+	private static int clamp(double share, int h) {
+		return (int) (Math.max(0, Math.min(1, share)) * h);
+	}
+
+	/** Value at a point between the steps. The price now is step 0. */
+	private static double between(double now, double[] steps, double at) {
+		int i = Math.min(steps.length - 1, (int) at);
+		double from = i == 0 ? now : steps[i - 1];
+		return from + (steps[i] - from) * (at - i);
+	}
+
+	private void orderList(GuiGraphicsExtractor g, Data.Snapshot live, int x, int y, int w, int h) {
+		List<Orders.Order> open = FlipsideClient.orders().open;
+		text(g, "Open orders", x, y, DIM);
+		chip(g, x + this.font.width("Open orders") + 8, y - 2, 57, 12, "On screen", FlipsideClient.hudShown(), FlipsideClient::toggleHud);
+		textRight(g, open.size() + " of " + FlipsideClient.slots() + " slots", x + w, y, DIM);
+		int rows = Math.max(1, (h - 12) / 13);
+		List<Orders.Order> sorted = FlipsideClient.orders().sorted();
+		for (int i = 0; i < Math.min(rows, sorted.size()); i++) {
+			Orders.Order o = sorted.get(i);
+			int ry = y + 12 + i * 13;
+			g.fill(x, ry, x + w, ry + 1, LINE);
+			text(g, o.buy ? "Buy" : "Sell", x, ry + 3, DIM);
+			text(g, fit(o.name + " x" + number(o.qty), w - 190), x + 28, ry + 3, TEXT);
+			textRight(g, price(o.price), x + w - 92, ry + 3, TEXT);
+			// how much has traded, also as a line above the row. Until then its age
+			if (o.traded > 0) g.fill(x, ry, x + (int) ((long) w * o.traded / o.qty), ry + 1, DIM);
+			textRight(g, !o.progress().isEmpty() ? o.progress() : o.found ? "" : age(o.placedAt), x + w - 50, ry + 3, DIM);
+			String status = o.status();
+			boolean beaten = o.outbid && !o.filled;
+			int statusX = x + w - this.font.width(status) - 4;
+			textRight(g, status, x + w, ry + 3, o.expired ? GOLD : o.filled || beaten && over(statusX, ry, x + w - statusX, 13) ? TEXT : beaten ? GOLD : DIM);
+			String id = live == null ? null : live.idByName().get(o.name);
+			if (id != null) hits.add(new Hit(x, ry, w, 13, () -> select(id)));
+			if (beaten) hits.add(new Hit(statusX, ry, x + w - statusX, 13, this::openOrders));
+		}
+		if (open.isEmpty()) text(g, "Orders you place show up here", x, y + 15, DIM);
+	}
+
+	private void side(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live) {
+		int left = vw - RIGHT, x = left + 1 + PAD, w = RIGHT - 1 - 2 * PAD, top = TOP;
+		g.fill(left, top, left + 1, vh - BOTTOM, LINE);
+		text(g, "Order book", x, top + 8, DIM);
+		textRight(g, "Amount", x + w, top + 8, DIM);
+		if (selected == null || live == null || !live.books().containsKey(selected)) {
+			text(g, live == null ? "Loading" : "-", x, top + 20, DIM);
+			return;
+		}
+		Data.Book book = live.books().get(selected);
+		long most = 1;
+		for (Data.Level l : book.asks()) most = Math.max(most, l.amount());
+		for (Data.Level l : book.bids()) most = Math.max(most, l.amount());
+		int y = top + 20;
+		for (int i = 4; i >= 0; i--, y += 11) {
+			if (i < book.asks().size()) level(g, book.asks().get(i), most, x, y, w, 0xFF3A2226);
+		}
+		Market.Price p = live.prices().get(selected);
+		text(g, "Spread", x, y + 4, DIM);
+		textRight(g, price(p.ask() - p.bid()), x + w, y + 4, DIM);
+		y += 16;
+		for (int i = 0; i < 5; i++, y += 11) {
+			if (i < book.bids().size()) level(g, book.bids().get(i), most, x, y, w, 0xFF1C332D);
+		}
+		plan(g, entries, live, x, y + 4, w);
+	}
+
+	private void level(GuiGraphicsExtractor g, Data.Level level, long most, int x, int y, int w, int depth) {
+		g.fill(x + w - (int) (w * 0.6 * level.amount() / most), y, x + w, y + 10, depth);
+		text(g, price(level.price()), x, y + 1, TEXT);
+		textRight(g, number(level.amount()), x + w, y + 1, TEXT);
+	}
+
+	private void plan(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live, int x, int y, int w) {
+		FlipsideClient.Entry entry = entries.stream().filter(e -> e.flip().id().equals(selected)).findFirst().orElse(null);
+		int bottom = vh - BOTTOM - PAD;
+		int ingredients = entry == null ? 0 : Math.min(3, entry.ingredients().size());
+		// an item from the search or the favorites is worked out here, with live prices
+		Flips.Settings now = FlipsideClient.planning();
+		Market.Price p = live.prices().get(selected);
+		Flips.Flip f = entry != null ? entry.flip() : Flips.plan(selected, p, now.anyTime());
+		FlipsideClient.Kind kind = entry == null ? FlipsideClient.Kind.FLIP : entry.kind();
+		double buyAt = kind == FlipsideClient.Kind.CRAFT ? f.buyAt() : p.bid() + 0.1;
+		int qty = f == null ? 0 : quantity(entry, f, buyAt);
+		String note = f == null ? "" : qty < 1 ? "Not enough coins for one"
+				: qty + batch(entry) > f.most() ? kind == FlipsideClient.Kind.NPC ? "Most the NPC buys in a day" : "Most that fits in one order"
+				: FlipsideClient.usesPurse() ? "" : "For " + compact(now.coins()) + " coins, not your purse";
+		int height = Math.min(bottom - y, 102 + (note.isEmpty() ? 0 : 11) + ingredients * 11);
+		y = bottom - height;
+		box(g, x, y, w, height, CARD, LINE);
+		if (f == null) {
+			double each = flipProfit(p);
+			int row = pair(g, x, y + 8, w, "Buy order", price(p.bid() + 0.1), TEXT);
+			row = pair(g, x, row, w, "Sell offer", price(p.ask() - 0.1), TEXT);
+			row = pair(g, x, row, w, "Profit each", (each >= 0 ? "+" : "") + compactPrice(each), each >= 0 ? UP : DOWN);
+			text(g, each <= 0 ? "No profit right now" : now.affordable(buyAt) < 1 ? "Not enough coins for one" : "No trades this week", x + 8, row, DIM);
+			openButton(g, x + 4, bottom - 22, w - 8, () -> open(Flips.shownName(selected), null));
+			return;
+		}
+		double sellAt = kind == FlipsideClient.Kind.NPC ? f.sellAt() : p.ask() - 0.1;
+		double each = kind == FlipsideClient.Kind.NPC ? sellAt - buyAt : sellAt * (1 - FlipsideClient.tax()) - buyAt;
+		int row = y + 8;
+		row = pair(g, x, row, w, kind == FlipsideClient.Kind.CRAFT ? "Inputs, each" : "Buy order", price(buyAt), TEXT);
+		row = pair(g, x, row, w, kind == FlipsideClient.Kind.NPC ? "Sell to NPC" : "Sell offer", price(sellAt), TEXT);
+		row = pair(g, x, row, w, "Quantity", number(qty), TEXT);
+		row = pair(g, x, row, w, "Est. fill time", hours(f.hours() / f.qty() * qty), TEXT);
+		row = pair(g, x, row, w, "Est. profit", (each >= 0 ? "+" : "") + compact(each * qty), each >= 0 ? UP : DOWN);
+		if (!note.isEmpty()) {
+			text(g, fit(note, w - 16), x + 8, row - 1, DIM);
+			row += 11;
+		}
+		for (int i = 0; i < ingredients; i++) {
+			Market.Need need = entry.ingredients().get(i);
+			String name = Flips.shownName(need.id());
+			text(g, fit(number((double) need.qty() / f.qty() * qty) + "x " + name + " >", w - 16), x + 8, row, over(x, row - 1, w, 11) ? TEXT : DIM);
+			hits.add(new Hit(x, row - 1, w, 11, () -> open(name, entry)));
+			row += 11;
+		}
+		openButton(g, x + 4, bottom - 22, w - 8, () -> open(entry == null ? Flips.shownName(selected) : entry.name(), entry));
+	}
+
+	/** How many all your coins can buy right now, in whole crafts. */
+	private static int quantity(FlipsideClient.Entry entry, Flips.Flip f, double buyAt) {
+		return Math.min(f.most(), FlipsideClient.planning().affordable(buyAt)) / batch(entry) * batch(entry);
+	}
+
+	private static int batch(FlipsideClient.Entry entry) {
+		return entry == null ? 1 : entry.batch();
+	}
+
+	private static String hours(double h) {
+		return h < 48 ? String.format(Locale.US, "%.1f h", h) : String.format(Locale.US, "%,.1f days", h / 24);
+	}
+
+	private int pair(GuiGraphicsExtractor g, int x, int y, int w, String label, String value, int color) {
+		text(g, label, x + 8, y, DIM);
+		textRight(g, value, x + w - 8, y, color);
+		return y + 13;
+	}
+
+	private void openButton(GuiGraphicsExtractor g, int x, int y, int w, Runnable action) {
+		round(g, x, y, w, 18, over(x, y, w, 18) ? 0xFF8FF0D5 : UP);
+		String label = "Open in bazaar";
+		text(g, label, x + (w - this.font.width(label)) / 2, y + 5, 0xFF06110E);
+		hits.add(new Hit(x, y, w, 18, action));
+	}
+
+	/** Closes the terminal and sends one /bz command. */
+	private void open(String name, FlipsideClient.Entry entry) {
+		this.minecraft.gui.setScreen(null);
+		if (this.minecraft.player == null) return;
+		if (entry != null) {
+			Flips.Flip f = entry.flip();
+			FlipsideClient.say(String.format(Locale.US, "%s: quantity %,d, buy about %,.1f, sell about %,.1f. Check the live prices.",
+					entry.name(), quantity(entry, f, f.buyAt()), f.buyAt(), f.sellAt()));
+		}
+		String search = name.replaceFirst(" [IVX]+$", "");
+		Pointer.pointAt(name);
+		send("bz " + search, "search " + search);
+	}
+
+	/** Closes the terminal and opens your bazaar orders with one command. */
+	private void openOrders() {
+		this.minecraft.gui.setScreen(null);
+		if (this.minecraft.player != null) send("managebazaarorders", "open Manage Orders");
+	}
+
+	private void send(String command, String byHand) {
+		opened = this;
+		openedAt = System.currentTimeMillis();
+		asked = byHand;
+		this.minecraft.player.connection.sendCommand(command);
+	}
+
+	/** Hypixel refused the command. Goes back to the terminal it came from and says why. */
+	static void noCookie() {
+		Terminal t = opened;
+		opened = null;
+		var client = net.minecraft.client.Minecraft.getInstance();
+		if (t == null || System.currentTimeMillis() - openedAt > 5000 || client.gui.screen() != null) return;
+		t.cookieNote = t.asked;
+		client.gui.setScreen(t);
+	}
+
+	private void bottomBar(GuiGraphicsExtractor g, Data.Snapshot live) {
+		int y = vh - BOTTOM;
+		g.fill(0, y, vw, vh, BAR);
+		g.fill(0, y, vw, y + 1, LINE);
+		chip(g, vw - PAD - 50, y + 3, 50, 15, FlipsideClient.scanning() ? "..." : "Rescan", false, () -> FlipsideClient.scan(kind));
+		int right = vw - PAD - 60;
+		String[] info = {"History: sky.coflnet.com", live == null ? "Prices loading" : "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old",
+				String.format(Locale.US, "Tax %.2f%%", FlipsideClient.tax() * 100)};
+		for (String part : info) {
+			textRight(g, part, right, y + 6, DIM);
+			right -= this.font.width(part) + 12;
+		}
+		// your order slots, as inventory slots with the item in them
+		text(g, "Slots", PAD, y + 6, DIM);
+		int x = PAD + this.font.width("Slots") + 6, slots = FlipsideClient.slots(), step = Math.max(5, Math.min(16, (right - x) / slots));
+		List<Orders.Order> open = FlipsideClient.orders().open;
+		for (int i = 0; i < slots; i++) {
+			Orders.Order o = i < open.size() ? open.get(i) : null;
+			String id = o == null || live == null ? null : live.idByName().get(o.name);
+			int sx = x + i * step, size = step - 1, sy = y + 1 + (BOTTOM - 1 - size) / 2;
+			slot(g, sx, sy, size, id == null ? ItemStack.EMPTY : icons.of(id), o == null ? 0 : o.outbid && !o.filled ? GOLD : o.filled ? TEXT : 0xFF6B6F76);
+			if (id != null) hits.add(new Hit(sx, sy, size, size, () -> select(id)));
+		}
+	}
+
+	private void toast(GuiGraphicsExtractor g) {
+		if (cookieNote != null) {
+			int x = LEFT + 16, y = vh - BOTTOM - 40, w = 270;
+			box(g, x, y, w, 32, RAISED, GOLD);
+			text(g, "This needs an active Booster Cookie", x + 8, y + 6, GOLD);
+			text(g, fit("At the Hub's Bazaar, " + cookieNote, w - 38), x + 8, y + 19, TEXT);
+			chip(g, x + w - 26, y + 7, 18, 18, "x", false, () -> cookieNote = null);
+			return;
+		}
+	}
+
+	/** The order the outbid popup is about, or null. */
+	private static Orders.Order beaten() {
+		for (Orders.Order o : FlipsideClient.orders().open) if (o.outbid && !o.filled && !o.dismissed) return o;
+		return null;
+	}
+
+	private void outbid(GuiGraphicsExtractor g, Orders.Order o, int x, int y, int w) {
+		box(g, x, y, w, OUTBID, RAISED, GOLD);
+		text(g, fit("Outbid: " + o.name, w - 30), x + 8, y + 6, GOLD);
+		text(g, fit(o.ahead > 0 ? o.queue() : (o.buy ? "Buy order at " : "Sell offer at ") + price(o.price), w - 62), x + 8, y + 20, TEXT);
+		chip(g, x + w - 16, y + 3, 13, 12, "x", false, () -> o.dismissed = true);
+		chip(g, x + w - 47, y + 17, 44, 14, "Orders", false, () -> {
+			o.dismissed = true;
+			openOrders();
+		});
+	}
+
+	@Override
+	public boolean mouseClicked(MouseButtonEvent click, boolean doubled) {
+		double x = click.x() / scale - left, y = click.y() / scale - top;
+		boolean onSearch = search.mouseClicked(new MouseButtonEvent(x, y, click.buttonInfo()), doubled);
+		setFocused(onSearch ? search : null);
+		if (onSearch) return true;
+		// last drawn is on top
+		for (int i = hits.size() - 1; i >= 0; i--) {
+			Hit h = hits.get(i);
+			if (x >= h.x() && x < h.x() + h.w() && y >= h.y() && y < h.y() + h.h()) {
+				h.action().run();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent key) {
+		if (key.isEscape() && !search.getValue().isEmpty()) {
+			search.setValue("");
+			return true;
+		}
+		if (key.isConfirmation() && searching()) {
+			if (!found.isEmpty()) select(found.getFirst());
+			setFocused(null);
+			return true;
+		}
+		if (!search.isFocused() && this.minecraft.options.keyInventory.matches(key)) {
+			onClose();
+			return true;
+		}
+		return super.keyPressed(key);
+	}
+
+	@Override
+	public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+		scroll -= (int) Math.signum(scrollY);
+		return true;
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+
+	// drawing helpers
+
+	private void text(GuiGraphicsExtractor g, String s, int x, int y, int color) {
+		g.text(this.font, s, x, y, color, false);
+	}
+
+	private void textRight(GuiGraphicsExtractor g, String s, int right, int y, int color) {
+		text(g, s, right - this.font.width(s), y, color);
+	}
+
+	private String fit(String s, int width) {
+		if (this.font.width(s) <= width) return s;
+		return this.font.plainSubstrByWidth(s, Math.max(0, width - this.font.width("..."))) + "...";
+	}
+
+	/** A rectangle with its corners cut off. */
+	private static void round(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
+		g.fill(x + 2, y, x + w - 2, y + 1, color);
+		g.fill(x + 1, y + 1, x + w - 1, y + 2, color);
+		g.fill(x, y + 2, x + w, y + h - 2, color);
+		g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
+		g.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
+	}
+
+	private static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill, int border) {
+		round(g, x, y, w, h, border);
+		round(g, x + 1, y + 1, w - 2, h - 2, fill);
+	}
+
+	private void chip(GuiGraphicsExtractor g, int x, int y, int w, int h, String label, boolean on, Runnable action) {
+		boolean over = over(x, y, w, h);
+		box(g, x, y, w, h, on ? 0xFF33363C : over ? RAISED : CARD, on ? 0xFF5C6066 : QUIET);
+		text(g, label, x + (w - this.font.width(label) + 1) / 2, y + (h - 7) / 2, on || over ? TEXT : DIM);
+		hits.add(new Hit(x, y, w, h, action));
+	}
+
+	private boolean over(int x, int y, int w, int h) {
+		return mx >= x && mx < x + w && my >= y && my < y + h;
+	}
+
+	/** An inventory slot: dark on the top left, light on the bottom right. frame replaces that edge unless it is 0. */
+	private static void slot(GuiGraphicsExtractor g, int x, int y, int size, ItemStack item, int frame) {
+		g.fill(x, y, x + size, y + size, frame != 0 ? frame : 0xFF070808);
+		if (frame == 0) {
+			g.fill(x + 1, y + size - 1, x + size, y + size, 0xFF3D4046);
+			g.fill(x + size - 1, y + 1, x + size, y + size, 0xFF3D4046);
+		}
+		g.fill(x + 1, y + 1, x + size - 1, y + size - 1, 0xFF1E2023);
+		if (item.isEmpty()) return;
+		float zoom = (size - 2) / 16f;
+		g.pose().pushMatrix();
+		g.pose().translate(x + 1, y + 1);
+		g.pose().scale(zoom, zoom);
+		g.fakeItem(item, 0, 0);
+		g.pose().popMatrix();
+	}
+
+	private static void line(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int color) {
+		int steps = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
+		for (int i = 0; i <= steps; i++) {
+			int x = x1 + (x2 - x1) * i / steps, y = y1 + (y2 - y1) * i / steps;
+			g.fill(x, y, x + 1, y + 2, color);
+		}
+	}
+
+	private static void spark(GuiGraphicsExtractor g, List<Data.Point> points, int x, int y, int w, int h) {
+		if (points == null || points.size() < 2) return;
+		double low = Double.MAX_VALUE, high = 0;
+		for (Data.Point p : points) {
+			low = Math.min(low, p.price());
+			high = Math.max(high, p.price());
+		}
+		double span = Math.max(high - low, high * 0.005);
+		int color = Data.change(points) >= 0 ? UP : DOWN;
+		int lastX = 0, lastY = 0;
+		int n = Math.min(points.size(), w / 3);
+		for (int i = 0; i < n; i++) {
+			Data.Point p = points.get(i * (points.size() - 1) / Math.max(1, n - 1));
+			int px = x + i * w / Math.max(1, n - 1), py = y + h - 2 - (int) ((p.price() - low) / span * (h - 3));
+			if (i > 0) line(g, lastX, lastY, px, py, color);
+			lastX = px;
+			lastY = py;
+		}
+	}
+
+	private static String number(double v) {
+		return Math.abs(v - Math.rint(v)) < 0.05 ? String.format(Locale.US, "%,.0f", v) : String.format(Locale.US, "%,.1f", v);
+	}
+
+	/** Always one decimal, so that prices line up. */
+	/** Margins far over 100% would run into the next column. */
+	private static String percent(double v) {
+		return v >= 10 ? ">999%" : String.format(Locale.US, "%.1f%%", v * 100);
+	}
+
+	static String price(double v) {
+		return String.format(Locale.US, "%,.1f", v);
+	}
+
+	static String compact(double v) {
+		double a = Math.abs(v);
+		if (a >= 1e9) return String.format(Locale.US, "%.1fB", v / 1e9);
+		if (a >= 1e6) return String.format(Locale.US, "%.1fM", v / 1e6);
+		if (a >= 1e4) return String.format(Locale.US, "%.0fk", v / 1e3);
+		return number(Math.round(v));
+	}
+
+	static String signed(double v) {
+		return (Math.round(v) > 0 ? "+" : "") + compact(v);
+	}
+
+	/** Like compactPrice, without decimals that don't matter. */
+	private static String coins(double v) {
+		return compactPrice(Math.abs(v) >= 1000 ? Math.round(v) : v);
+	}
+
+	static String compactPrice(double v) {
+		return Math.abs(v) >= 1e5 ? compact(v) : number(Math.round(v * 10) / 10.0);
+	}
+
+	private static String age(long placedAt) {
+		if (placedAt <= 0) return "";
+		long minutes = Math.max(0, (System.currentTimeMillis() - placedAt) / 60_000);
+		return minutes < 60 ? minutes + "m" : minutes < 1440 ? minutes / 60 + "h" : minutes / 1440 + "d";
+	}
+}

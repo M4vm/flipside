@@ -1,0 +1,11 @@
+.gradle/
+build/
+run/
+bazaar_cache/
+__pycache__/
+*.class
+.idea/
+
+# private working notes and the first design
+CLAUDE.md
+docs/mockup/

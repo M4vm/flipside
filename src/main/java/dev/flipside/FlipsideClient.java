@@ -1,0 +1,693 @@
+package dev.flipside;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.Objective;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.ScoreHolder;
+import net.minecraft.world.scores.Scoreboard;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+public class FlipsideClient implements ClientModInitializer {
+	public enum Kind { FLIP, NPC, CRAFT }
+
+	/** ingredients is only used for craft flips. One craft makes batch items, the ingredients are for the whole flip.qty(). */
+	public record Entry(Flips.Flip flip, String name, Kind kind, List<Market.Need> ingredients, int batch) {}
+
+	private record Scan(List<Entry> entries, long at, double coins) {}
+
+	private static final Logger LOG = LoggerFactory.getLogger("Flipside");
+	private static final long FRESH_MS = 120_000;
+	private static final Orders ORDERS = new Orders(); // game thread only
+	private static final Map<Kind, Scan> SCANS = new java.util.EnumMap<>(Kind.class);
+	private static double budget; // from the command, 0 = use the purse
+	private static Flips.Settings base, planning; // from the config, and with the coins and fill speeds of this moment
+	private static boolean fromPurse, usesPurse;
+	private static long plannedAt;
+	private static boolean scanning, mayorBusy;
+	private static String scanError;
+	private static int slots = 14;
+	private static double baseTax = 0.0125, baseShare = 0.1;
+	private static String purse = "-";
+	private static long purseAt;
+	private static Forecast.Style forecastStyle = Forecast.Style.BAR;
+	private static boolean forecastShown = true;
+	private static Forecast.Span forecastSpan = Forecast.Span.DAY;
+	private static final Set<String> FAVORITES = new java.util.LinkedHashSet<>(); // item ids
+	private static boolean hudShown = true, chatLines = true, itemsKnown;
+	private static int hudX = 4, hudY = 4;
+	private static final Pattern PURSE = Pattern.compile("(?:Purse|Piggy): ([0-9,]+)");
+
+	@Override
+	public void onInitializeClient() {
+		Orders.adoptOldFiles(FabricLoader.getInstance().getConfigDir());
+		try {
+			ORDERS.load(stateFile());
+		} catch (IOException | RuntimeException e) {
+			System.err.println("[Flipside] could not load saved orders: " + e);
+		}
+		try {
+			ORDERS.ledger.load(profitFile());
+		} catch (IOException | RuntimeException e) {
+			System.err.println("[Flipside] could not load the profit file, starting a new one: " + e);
+			try {
+				Files.move(profitFile(), profitFile().resolveSibling("flipside-profit.broken.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			} catch (IOException again) {
+				System.err.println("[Flipside] could not keep the old one: " + again);
+			}
+		}
+
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> dispatcher.register(
+				ClientCommands.literal("flips")
+						.executes(context -> {
+							show(Kind.FLIP, 0);
+							return 1;
+						})
+						.then(ClientCommands.argument("millions", DoubleArgumentType.doubleArg(0.001))
+								.executes(context -> {
+									show(Kind.FLIP, DoubleArgumentType.getDouble(context, "millions") * 1_000_000);
+									return 1;
+								}))
+						.then(ClientCommands.literal("npc").executes(context -> {
+							show(Kind.NPC, 0);
+							return 1;
+						}))
+						.then(ClientCommands.literal("craft").executes(context -> {
+							show(Kind.CRAFT, 0);
+							return 1;
+						}))
+						.then(ClientCommands.literal("purse").executes(context -> {
+							budget = 0;
+							show(Kind.FLIP, 0);
+							return 1;
+						}))
+						.then(ClientCommands.literal("profit").executes(context -> {
+							Minecraft client = Minecraft.getInstance();
+							client.schedule(() -> client.gui.setScreen(new Terminal(Kind.FLIP, true)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("item").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(context -> {
+							Data.Snapshot live = Data.live();
+							String id = live == null ? null : live.idByName().get(StringArgumentType.getString(context, "name"));
+							Minecraft client = Minecraft.getInstance();
+							client.schedule(() -> client.gui.setScreen(new Terminal(id)));
+							return 1;
+						})))
+						// for clicks in chat: Minecraft asks "are you sure" for commands the server doesn't list, but not for the mod's own
+						.then(ClientCommands.literal("manage").executes(context -> {
+							Minecraft client = Minecraft.getInstance();
+							client.schedule(() -> {
+								client.gui.setScreen(null);
+								if (client.player != null) client.player.connection.sendCommand("managebazaarorders");
+							});
+							return 1;
+						}))
+						.then(ClientCommands.literal("chat").executes(context -> {
+							chatLines = !chatLines;
+							remember("chat", "chat=" + chatLines);
+							say(chatLines ? "Bazaar messages are now shown by the mod." : "Bazaar messages are shown as Hypixel sends them.");
+							return 1;
+						}))
+						.then(ClientCommands.literal("mayor").executes(context -> {
+							mayor();
+							return 1;
+						}))
+						.then(ClientCommands.literal("orders").executes(context -> {
+							if (ORDERS.open.isEmpty()) say("Not watching any orders.");
+							for (Orders.Order o : ORDERS.open) say(o.describe() + " (" + (o.progress().isEmpty() ? "" : o.progress() + " done, ") + o.status().toLowerCase(Locale.ROOT) + ")");
+							say(limits());
+							return 1;
+						}))
+						.then(ClientCommands.literal("clear").executes(context -> {
+							ORDERS.open.clear();
+							save();
+							say("Stopped watching all orders.");
+							return 1;
+						}))));
+
+		KeyMapping key = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flipside.open", InputConstants.KEY_B,
+				KeyMapping.Category.register(Identifier.fromNamespaceAndPath("flipside", "main"))));
+		Pointer.register();
+		Hud.register();
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			Pointer.tick(client);
+			OrderMenu.tick(client);
+			// chat lines need the items' names for their icons, so load them before the first one
+			if (!itemsKnown && client.player != null && client.player.tickCount % 20 == 0 && onSkyblock()) itemsKnown = Data.live() != null;
+			boolean pressed = false;
+			while (key.consumeClick()) pressed = true;
+			if (pressed && client.player != null && client.gui.screen() == null) show(Kind.FLIP, 0);
+		});
+
+		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+			if (overlay) return;
+			String text = message.getString().replaceAll("§.", "");
+			if (text.startsWith("You need the Cookie Buff")) Minecraft.getInstance().schedule(Terminal::noCookie);
+		});
+		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> overlay || !replaced(message.getString().replaceAll("§.", "")));
+
+		ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
+			Thread thread = new Thread(task, "flipside-watch");
+			thread.setDaemon(true);
+			return thread;
+		});
+		Flips.Settings start = baseSettings(0);
+		slots = start.slots();
+		baseTax = start.tax();
+		baseShare = start.share();
+		Properties config = config();
+		forecastStyle = Forecast.Style.of(config.getProperty("forecastStyle"));
+		forecastShown = !"false".equalsIgnoreCase(config.getProperty("forecast").trim());
+		forecastSpan = "1".equals(config.getProperty("forecastHours").trim()) ? Forecast.Span.HOUR : Forecast.Span.DAY;
+		for (String id : config.getProperty("favorites").split(",")) if (!id.isBlank()) FAVORITES.add(id.trim());
+		hudShown = !"false".equalsIgnoreCase(config.getProperty("hud").trim());
+		chatLines = !"false".equalsIgnoreCase(config.getProperty("chat").trim());
+		hudX = (int) number(config, "hudX", 4);
+		hudY = (int) number(config, "hudY", 4);
+		timer.scheduleWithFixedDelay(FlipsideClient::checkOrders, 10, 30, TimeUnit.SECONDS);
+	}
+
+	/** Handles a bazaar message. True if the mod showed its own line, so the message itself must not be shown. */
+	private static boolean replaced(String text) {
+		if (!text.startsWith("[Bazaar]")) return false;
+		Component line = null;
+		try {
+			if (Orders.progress(text)) {
+				if (chatLines) LOG.info("[CHAT] {}", text);
+				return chatLines;
+			}
+			double tax = settings(0).tax();
+			String reply = ORDERS.onChat(text, tax);
+			Orders.Event event = ORDERS.event;
+			estimate();
+			save();
+			if (chatLines && event != null) line = Chat.line(event, tax);
+			// the line itself says that an order was placed
+			boolean said = line != null && event.what() == Orders.What.PLACED;
+			if (reply != null && !said) Minecraft.getInstance().schedule(() -> say(reply)); // after the message
+		} catch (RuntimeException e) {
+			LOG.error("could not handle: {}", text, e);
+		}
+		if (line == null || Minecraft.getInstance().player == null) return false;
+		LOG.info("[CHAT] {}", text); // the log keeps Hypixel's words
+		Minecraft.getInstance().player.sendSystemMessage(line);
+		return true;
+	}
+
+	static void say(String text) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.player != null) client.player.sendSystemMessage(Component.literal("[Flipside] " + text));
+	}
+
+	/** A chat line that runs one command when clicked. */
+	private static void sayLink(String text, String command) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.player == null) return;
+		client.player.sendSystemMessage(Component.literal("[Flipside] " + text).withStyle(style -> style
+				.withColor(ChatFormatting.YELLOW)
+				.withClickEvent(new ClickEvent.RunCommand(command))));
+	}
+
+	static String limits() {
+		return String.format(Locale.US, "Slots %d/%d | daily limit %.2fB of 15B",
+				ORDERS.open.size(), settings(0).slots(), ORDERS.used() / 1e9);
+	}
+
+	private static Path stateFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("flipside-state.json");
+	}
+
+	private static Path profitFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("flipside-profit.json");
+	}
+
+	/** Notes how fast the bazaar trades the items of new orders, to compare with how fast yours trade. */
+	private static void estimate() {
+		if (ORDERS.open.stream().noneMatch(o -> o.rate == 0)) return;
+		Data.Snapshot live = Data.live();
+		if (live == null) return; // still loading, the next check gets it
+		for (Orders.Order o : ORDERS.open) {
+			Market.Price p = o.rate != 0 || !live.idByName().containsKey(o.name) ? null : live.prices().get(live.idByName().get(o.name));
+			if (p != null) o.rate = o.buy ? p.sellsPerHour() : p.buysPerHour();
+		}
+	}
+
+	private static void save() {
+		try {
+			ORDERS.save(stateFile());
+			ORDERS.ledger.save(profitFile());
+		} catch (IOException e) {
+			say("Could not save your orders: " + e.getMessage());
+		}
+	}
+
+	private static void background(String name, Runnable task) {
+		Thread worker = new Thread(task, name);
+		worker.setDaemon(true);
+		worker.start();
+	}
+
+	static List<Entry> entries(Kind kind) {
+		Scan last = SCANS.get(kind);
+		return last == null ? List.of() : last.entries();
+	}
+
+	static Orders orders() {
+		return ORDERS;
+	}
+
+	static boolean scanning() {
+		return scanning;
+	}
+
+	static String scanError() {
+		return scanError;
+	}
+
+	static int slots() {
+		return slots;
+	}
+
+	static Forecast.Style forecastStyle() {
+		return forecastStyle;
+	}
+
+	static boolean forecastShown() {
+		return forecastShown;
+	}
+
+	static Forecast.Span forecastSpan() {
+		return forecastSpan;
+	}
+
+	/** Changes how the terminal shows the forecast and remembers it in the config. */
+	static void setForecast(boolean shown, Forecast.Span span, Forecast.Style style) {
+		forecastSpan = span;
+		forecastShown = shown;
+		forecastStyle = style;
+		remember("forecast(Style|Hours)?", "forecast=" + shown, "forecastHours=" + (span == Forecast.Span.HOUR ? 1 : 24), "forecastStyle=" + style.label.toLowerCase(Locale.ROOT));
+	}
+
+	static boolean favorite(String id) {
+		return FAVORITES.contains(id);
+	}
+
+	static List<String> favorites() {
+		return List.copyOf(FAVORITES);
+	}
+
+	/** Adds or removes a favorite and remembers it in the config. */
+	static void toggleFavorite(String id) {
+		if (!FAVORITES.remove(id)) FAVORITES.add(id);
+		remember("favorites", "favorites=" + String.join(",", FAVORITES));
+	}
+
+	static boolean hudShown() {
+		return hudShown;
+	}
+
+	static int hudX() {
+		return hudX;
+	}
+
+	static int hudY() {
+		return hudY;
+	}
+
+	static void toggleHud() {
+		hudShown = !hudShown;
+		remember("hud", "hud=" + hudShown);
+	}
+
+	static boolean onSkyblock() {
+		Minecraft client = Minecraft.getInstance();
+		Objective sidebar = client.level == null ? null : client.level.getScoreboard().getDisplayObjective(DisplaySlot.SIDEBAR);
+		return sidebar != null && sidebar.getDisplayName().getString().replaceAll("§.", "").contains("SKYBLOCK");
+	}
+
+	/** Called with every order in the bazaar's orders menu while you have it open. */
+	static void ordersSeen(List<Orders.Listed> menu) {
+		double mayor = Market.election().taxMultiplier();
+		Orders.Synced done = ORDERS.sync(menu, Minecraft.getInstance().getUser().getName(), tax(), mayor);
+		if (done.tax() > 0) learnedTax(done.tax(), mayor);
+		estimate();
+		save();
+		if (done.added() + done.removed() > 0) {
+			say("Read your orders: " + (done.added() == 0 ? "" : done.added() + " new" + (done.removed() == 0 ? "" : ", "))
+					+ (done.removed() == 0 ? "" : done.removed() + " gone") + ". Now watching " + ORDERS.open.size() + ".");
+		}
+		if (done.added() > 0) background("flipside-check", FlipsideClient::checkOrders);
+	}
+
+	/** Replaces only the config lines with these keys, the rest of the file stays as the player left it. */
+	private static void remember(String keys, String... with) {
+		Path file = configFile();
+		try {
+			List<String> lines = new ArrayList<>(Files.exists(file) ? Files.readAllLines(file) : List.of());
+			lines.removeIf(line -> line.matches("\\s*" + keys + "\\s*[=:].*"));
+			lines.addAll(List.of(with));
+			Files.write(file, lines);
+		} catch (IOException e) {
+			say("Could not save the config: " + e.getMessage());
+		}
+	}
+
+	/** If your own offer only looks undercut because the tax setting is wrong, corrects the tax and your prices. */
+	private static void checkTax(Map<String, Data.Book> prices) {
+		double mayor = Market.election().taxMultiplier();
+		for (Orders.Order o : ORDERS.open) {
+			Data.Book best = prices.get(o.name);
+			if (best == null || o.filled) continue;
+			double tax = Orders.realTax(o, best.ask(), mayor);
+			if (tax == 0) continue;
+			learnedTax(tax, mayor);
+			save();
+			return;
+		}
+	}
+
+	private static void learnedTax(double tax, double mayor) {
+		ORDERS.retax(tax * mayor);
+		if (tax == baseTax) return;
+		baseTax = tax;
+		remember("tax", "tax=" + tax);
+		say("Your bazaar tax is " + Math.round(tax * 100_000) / 1000.0 + "%, going by your sell offer. Saved to the config.");
+	}
+
+	/** The share of trades the scan starts from, before your own orders are counted. */
+	static double share() {
+		return baseShare;
+	}
+
+	static double tax() {
+		return baseTax * Market.election().taxMultiplier();
+	}
+
+	/** Reads "Purse: 1,234" (or "Piggy:") from the SkyBlock sidebar. */
+	static String purse() {
+		if (System.currentTimeMillis() - purseAt < 1000) return purse;
+		purseAt = System.currentTimeMillis();
+		Minecraft client = Minecraft.getInstance();
+		if (client.level == null) return purse;
+		Scoreboard board = client.level.getScoreboard();
+		Objective sidebar = board.getDisplayObjective(DisplaySlot.SIDEBAR);
+		if (sidebar == null) return purse;
+		for (ScoreHolder holder : board.getTrackedPlayers()) {
+			if (!board.listPlayerScores(holder).containsKey(sidebar)) continue;
+			PlayerTeam team = board.getPlayersTeam(holder.getScoreboardName());
+			if (team == null) continue;
+			Matcher m = PURSE.matcher((team.getPlayerPrefix().getString() + team.getPlayerSuffix().getString()).replaceAll("§.", ""));
+			if (m.find()) return purse = m.group(1);
+		}
+		return purse;
+	}
+
+	/** What to spend: the budget from the command, else what is in the purse, else the config's coins. */
+	private static Flips.Settings spending() {
+		Properties config = config();
+		base = baseSettings(budget);
+		fromPurse = budget <= 0 && config.getProperty("budget").trim().equalsIgnoreCase("purse");
+		plannedAt = 0;
+		return planning();
+	}
+
+	/** The same for drawing: never older than a second, and without reading the config again. */
+	static Flips.Settings planning() {
+		if (base == null) return spending();
+		if (planning != null && System.currentTimeMillis() - plannedAt < 1000) return planning;
+		plannedAt = System.currentTimeMillis();
+		String shown = purse().replace(",", "");
+		usesPurse = fromPurse && !shown.equals("-");
+		planning = base.withCoins(usesPurse ? Double.parseDouble(shown) : base.coins()).withTax(tax()).withSpeeds(ORDERS.ledger.speeds(base.share()));
+		return planning;
+	}
+
+	/** False if planning() uses the coins from the command or the config instead. */
+	static boolean usesPurse() {
+		return usesPurse;
+	}
+
+	static void scanIfStale(Kind kind) {
+		Scan last = SCANS.get(kind);
+		// the purse changes all the time, small steps don't matter
+		double change = last == null ? 0 : Math.abs(spending().coins() - last.coins()) / Math.max(1, last.coins());
+		if (last == null || System.currentTimeMillis() - last.at() > FRESH_MS || change > 0.2) scan(kind);
+	}
+
+	/** For a tab opened while another one was still scanning. */
+	static void scanIfMissing(Kind kind) {
+		if (!SCANS.containsKey(kind) && scanError == null) scan(kind);
+	}
+
+	/** Scans in the background. The terminal picks up the result by itself. */
+	static void scan(Kind kind) {
+		if (scanning) return;
+		Flips.Settings settings = spending();
+		scanning = true;
+		scanError = null;
+		background("flipside-scan", () -> {
+			List<Entry> found = new ArrayList<>();
+			String error = null;
+			try {
+				Market.refreshElection();
+				Flips.Settings s = settings.withTax(tax()); // the mayor may only be known now
+				if (kind == Kind.FLIP) {
+					for (Flips.Flip f : Flips.scan(s)) found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
+				} else if (kind == Kind.NPC) {
+					for (Flips.Flip f : Market.npcFlips(Flips.prices(), Flips.npcPrices(), s)) {
+						found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
+					}
+				} else {
+					List<Market.Recipe> recipes = Market.recipes();
+					Map<String, Market.Price> prices = Flips.prices();
+					for (Flips.Flip f : Market.craftFlips(prices, recipes, s)) {
+						// the recipe that gave this unit cost
+						Market.Recipe recipe = recipes.stream()
+								.filter(r -> r.out().equals(f.id()) && r.in().stream().allMatch(n -> prices.containsKey(n.id())))
+								.filter(r -> Math.abs(r.in().stream().mapToDouble(n -> n.qty() * (prices.get(n.id()).bid() + 0.1)).sum() / r.count() - f.buyAt()) < 0.001)
+								.findFirst().orElse(null);
+						List<Market.Need> needs = recipe == null ? List.of()
+								: recipe.in().stream().map(n -> new Market.Need(n.id(), f.qty() / recipe.count() * n.qty())).toList();
+						found.add(new Entry(f, Flips.name(f.id()), kind, needs, recipe == null ? 1 : recipe.count()));
+					}
+				}
+			} catch (IOException | InterruptedException | RuntimeException e) {
+				error = e.toString();
+			}
+			String failure = error;
+			Minecraft.getInstance().execute(() -> {
+				scanning = false;
+				scanError = failure;
+				if (failure == null) SCANS.put(kind, new Scan(found, System.currentTimeMillis(), settings.coins()));
+			});
+		});
+	}
+
+	/** coins = 0 keeps the last budget. */
+	private static void show(Kind kind, double coins) {
+		if (coins > 0) budget = coins;
+		Flips.Settings s = baseSettings(budget);
+		slots = s.slots();
+		baseTax = s.tax();
+		baseShare = s.share();
+		Minecraft client = Minecraft.getInstance();
+		// run after the chat screen has closed
+		client.schedule(() -> client.gui.setScreen(new Terminal(kind)));
+	}
+
+	/** Shows the vote leader and how prices moved in that mayor's past terms. */
+	private static void mayor() {
+		if (mayorBusy) {
+			say("Still working on the last request.");
+			return;
+		}
+		// check watched items first, then the latest flips
+		Set<String> names = new LinkedHashSet<>();
+		for (Orders.Order o : ORDERS.open) names.add(o.name);
+		List<Entry> recent = SCANS.containsKey(Kind.FLIP) ? SCANS.get(Kind.FLIP).entries() : List.of();
+		say("Checking the election...");
+		mayorBusy = true;
+		background("flipside-mayor", () -> {
+			try {
+				Market.refreshElection();
+				Market.Candidate leader = Market.election().leader();
+				if (leader == null) {
+					later("No election votes available right now.");
+					return;
+				}
+				later(String.format(Locale.US, "Leading: %s with %.0f%% of votes so far. Perks: %s",
+						leader.name(), leader.share() * 100, String.join(", ", leader.perks())));
+				Map<String, String> ids = new java.util.LinkedHashMap<>();
+				if (!names.isEmpty()) {
+					for (String id : Flips.prices().keySet()) {
+						String name = Flips.chatName(id);
+						if (names.contains(name)) ids.put(id, name);
+					}
+				}
+				for (Entry e : recent) ids.putIfAbsent(e.flip().id(), e.name());
+				if (ids.isEmpty()) {
+					later("Run /flips first, or place an order, so there are items to check.");
+					return;
+				}
+				List<Long> terms = Market.pastTerms(leader, 8);
+				if (terms.isEmpty()) {
+					later("No past terms with these perks to compare.");
+					return;
+				}
+				later("Comparing " + terms.size() + " past terms, this takes a minute or two...");
+				int left = 8;
+				for (var item : ids.entrySet()) {
+					if (left-- == 0) break;
+					double[] result = Market.termChange(item.getKey(), terms);
+					String line = result == null ? item.getValue() + ": no history"
+							: String.format(Locale.US, "%s: typically %+.1f%% vs the term before (%d cases)",
+									item.getValue(), result[0] * 100, (int) result[1]);
+					Minecraft.getInstance().execute(() -> sayLink(line, "/bz " + item.getValue().replaceFirst(" [IVX]+$", "")));
+				}
+				later("Past patterns, not a forecast. Test them with bazaar_predict.py.");
+			} catch (IOException | InterruptedException | RuntimeException e) {
+				later("Mayor check failed: " + e);
+			} finally {
+				Minecraft.getInstance().execute(() -> mayorBusy = false);
+			}
+		});
+	}
+
+	private static void later(String text) {
+		Minecraft.getInstance().execute(() -> say(text));
+	}
+
+	/** Runs every 30 s: refreshes the mayor and checks watched orders. */
+	private static void checkOrders() {
+		try {
+			Market.refreshElection();
+			Minecraft client = Minecraft.getInstance();
+			Set<String> wanted = client.submit(() -> ORDERS.open.stream().filter(o -> !o.filled).map(o -> o.name).collect(Collectors.toSet())).join();
+			if (wanted.isEmpty()) return;
+			Map<String, Data.Book> prices = Flips.books(wanted);
+			client.execute(() -> {
+				if (client.player == null) return;
+				checkTax(prices);
+				estimate();
+				for (Orders.Order o : ORDERS.open) {
+					Data.Book best = prices.get(o.name);
+					if (best == null || o.filled || o.expired) continue;
+					boolean beaten = ORDERS.look(o, best);
+					if (beaten && !o.outbid) {
+						if (chatLines) client.player.sendSystemMessage(Chat.outbid(o, o.buy ? best.bid() : best.ask()));
+						else sayLink(String.format(Locale.US, "Outbid: your %s. Best is now %,.1f%s. [Open orders]",
+								o.describe(), o.buy ? best.bid() : best.ask(), o.ahead > 0 ? " (" + o.queue() + ")" : ""), "/flips manage");
+						client.player.playSound(SoundEvents.ARROW_HIT_PLAYER, 1f, 1f);
+					}
+					if (!beaten) o.dismissed = false;
+					o.outbid = beaten;
+				}
+			});
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (IOException | RuntimeException e) {
+			// try again on the next run; an escaped exception would stop the timer
+		}
+	}
+
+	private static Path configFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("flipside.properties");
+	}
+
+	/** Reads config/flipside.properties, creating it on first use. */
+	private static Properties config() {
+		Properties p = new Properties();
+		p.setProperty("budget", "purse");
+		p.setProperty("coins", "10000000");
+		p.setProperty("slots", "14");
+		p.setProperty("tax", "0.0125");
+		p.setProperty("share", "0.1");
+		p.setProperty("maxHours", "2");
+		p.setProperty("minHourly", "100");
+		p.setProperty("risk", "1.0");
+		p.setProperty("maxZ", "3.0");
+		p.setProperty("favorites", "");
+		p.setProperty("hud", "true");
+		p.setProperty("chat", "true");
+		p.setProperty("hudX", "4");
+		p.setProperty("hudY", "4");
+		p.setProperty("forecast", "true");
+		p.setProperty("forecastHours", "24");
+		p.setProperty("forecastStyle", "bar");
+		Path file = configFile();
+		try {
+			if (Files.exists(file)) {
+				try (Reader in = Files.newBufferedReader(file)) {
+					p.load(in);
+				}
+			} else {
+				try (Writer out = Files.newBufferedWriter(file)) {
+					p.store(out, "Flipside settings (the Derpy tax perk is applied automatically)");
+				}
+			}
+		} catch (IOException e) {
+			say("Could not read the config, using defaults.");
+		}
+		return p;
+	}
+
+	/** Tax excludes any mayor perk. */
+	private static Flips.Settings baseSettings(double coins) {
+		Properties p = config();
+		return new Flips.Settings(coins > 0 ? coins : number(p, "coins", 10_000_000),
+				(int) Math.max(1, number(p, "slots", 14)), number(p, "tax", 0.0125),
+				Math.max(0.001, number(p, "share", 0.1)), number(p, "maxHours", 2),
+				number(p, "minHourly", 100), number(p, "risk", 1), number(p, "maxZ", 3), 12);
+	}
+
+	/** For chat messages: includes the current mayor's tax. */
+	private static Flips.Settings settings(double coins) {
+		Flips.Settings s = baseSettings(coins);
+		return s.withTax(s.tax() * Market.election().taxMultiplier());
+	}
+
+	private static double number(Properties p, String key, double fallback) {
+		try {
+			return Double.parseDouble(p.getProperty(key).trim());
+		} catch (NumberFormatException e) {
+			say("Bad value for " + key + " in the config, using " + fallback);
+			return fallback;
+		}
+	}
+}
