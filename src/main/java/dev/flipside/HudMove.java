@@ -25,7 +25,7 @@ final class HudMove extends Screen {
 		String help = "Drag the order list. Esc when you are done";
 		int x = Hud.left(this.width), y = Hud.top(this.height), h = Hud.height(), helpY = this.height / 3;
 		if (y < helpY + 12 && y + h > helpY - 3) helpY = this.height * 2 / 3; // out of the way of the list
-		g.text(this.font, help, (this.width - this.font.width(help)) / 2, helpY, 0xFFE9EAEC, true);
+		g.text(this.font, help, (this.width - this.font.width(help) + 1) / 2, helpY, 0xFFE9EAEC, true);
 		int right = x + Hud.WIDTH, bottom = y + h, frame = grabX >= 0 || over(mouseX, mouseY) ? 0xFFE9EAEC : 0xFF9DA0A6;
 		g.fill(x - 1, y - 1, right + 1, y, frame);
 		g.fill(x - 1, bottom, right + 1, bottom + 1, frame);

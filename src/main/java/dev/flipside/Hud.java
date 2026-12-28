@@ -35,7 +35,7 @@ final class Hud {
 
 	/** Without orders there is one line, which only shows while you move the list. */
 	static int height() {
-		return Math.clamp(FlipsideClient.orders().open.size(), 1, ROWS) * ROW + 5;
+		return Math.clamp(FlipsideClient.orders().open.size(), 1, ROWS) * ROW + 4;
 	}
 
 	static void list(GuiGraphicsExtractor g, int x, int y) {
