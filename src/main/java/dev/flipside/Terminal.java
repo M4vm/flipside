@@ -28,6 +28,11 @@ public class Terminal extends Screen {
 	/** One of your prices, drawn as a line in the graph. */
 	private record Own(String label, double price) {}
 
+	/** The candles of the graph, kept until the prices change. */
+	private record Drawn(List<Data.Point> points, int max, List<Data.Candle> candles) {}
+
+	private Drawn drawnCandles;
+
 	private record Hit(int x, int y, int w, int h, Runnable action) {}
 
 	private final List<Hit> hits = new ArrayList<>();
@@ -162,10 +167,7 @@ public class Terminal extends Screen {
 	private void topBar(GuiGraphicsExtractor g) {
 		g.fill(0, 0, vw, TOP, BAR);
 		g.fill(0, TOP - 1, vw, TOP, LINE);
-		round(g, PAD, 7, 17, 17, RAISED);
-		line(g, PAD + 3, 19, PAD + 6, 14, FlipsideClient.accent());
-		line(g, PAD + 6, 14, PAD + 9, 17, FlipsideClient.accent());
-		line(g, PAD + 9, 17, PAD + 13, 10, FlipsideClient.accent());
+		logo(g, PAD, 7);
 		text(g, "Flipside", PAD + 23, 12, TEXT);
 		int gearX = vw - PAD - 17;
 		icon(g, gearX, 7, 17, 17, GEAR, settings ? TEXT : 0, settings, () -> {
@@ -242,7 +244,7 @@ public class Terminal extends Screen {
 			if (on) g.fill(0, y, 2, y + row, FlipsideClient.accent());
 			slot(g, PAD, y + (row - 18) / 2, 18, icons.of(f.id()), 0);
 
-			List<Data.Point> day = Data.history(f.id(), Data.Range.DAY, false);
+			List<Data.Point> day = Data.current(f.id(), Data.Range.DAY, false);
 			String score = compact(f.score());
 			textRight(g, score, right, y + pad, TEXT);
 			text(g, fit(e.name(), right - this.font.width(score) - 6 - textX - 10), textX + 10, y + pad, TEXT);
@@ -730,9 +732,8 @@ public class Terminal extends Screen {
 			text(g, "Pick an item on the left", x, top + 12, DIM);
 		}
 		Market.Price price = live == null || selected == null ? null : live.prices().get(selected);
-		List<Data.Point> points = selected == null ? null : Data.history(selected, range, true);
+		List<Data.Point> points = selected == null ? null : Data.current(selected, range, true);
 		List<Data.Point> week = selected == null ? null : Data.week(selected);
-		if (points != null && range == Data.Range.WEEK) points = week;
 		Inflation.Check check = price == null ? null : Inflation.check(price.ask(), price.bid(), week);
 		boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
 		if (selected != null) {
@@ -887,9 +888,12 @@ public class Terminal extends Screen {
 		int ahead = forecast == null ? 0 : style == Forecast.Style.BRACKETS ? 24 * BRACKETS.length
 				: style == Forecast.Style.LINES ? Math.max(50, (w - 60) * 14 / 100) : (w - 60) * 28 / 100;
 		int past = w - 60 - ahead;
-		List<Data.Candle> candles = Data.candles(points, past / 6);
+		Drawn known = drawnCandles;
+		if (known == null || known.points() != points || known.max() != past / 6) known = drawnCandles = new Drawn(points, past / 6, Data.candles(points, past / 6, range.hole));
+		List<Data.Candle> candles = known.candles();
 		double low = Double.MAX_VALUE, high = 0, most = 1;
 		for (Data.Candle c : candles) {
+			if (c.missing()) continue;
 			low = Math.min(low, c.low());
 			high = Math.max(high, c.high());
 			most = Math.max(most, c.volume());
@@ -959,6 +963,7 @@ public class Terminal extends Screen {
 		int body = Math.max(1, (int) step - 2);
 		for (int i = 0; i < candles.size(); i++) {
 			Data.Candle c = candles.get(i);
+			if (c.missing()) continue;
 			int cx = x + 4 + (int) (i * step);
 			int color = c.close() >= c.open() ? UP : DOWN;
 			int yHigh = plot + (int) ((high - c.high()) / (high - low) * priceH);
@@ -985,7 +990,7 @@ public class Terminal extends Screen {
 			Data.Candle c = candles.get(index);
 			String when = c.time().replace('T', ' ');
 			// the prices you would place orders at, as in the plan card
-			title = (when.length() >= 16 ? when.substring(5, 16) + " UTC" : when) + "  Sell offer " + price(c.close() - 0.1);
+			title = c.missing() ? "No prices from this time" : (when.length() >= 16 ? when.substring(5, 16) + " UTC" : when) + "  Sell offer " + price(c.close() - 0.1);
 			more = c.bid() > 0 ? "Buy order " + price(c.bid() + 0.1) : "";
 		} else {
 			inside = false;
@@ -1017,7 +1022,7 @@ public class Terminal extends Screen {
 			if (bid <= 0) continue;
 			int px = x + (int) (i * step), end = x + (int) ((i + 1) * step), py = y + clamp((high - bid) / (high - low), h);
 			// nothing while it stays below the graph
-			if (last >= low || last > 0 && bid >= low) g.fill(px, Math.min(lastY, py), px + 1, Math.max(lastY, py) + 1, BLUE);
+			if (last > 0 && (last >= low || bid >= low)) g.fill(px, Math.min(lastY, py), px + 1, Math.max(lastY, py) + 1, BLUE);
 			if (bid >= low) g.fill(px, py, end, py + 1, BLUE);
 			last = bid;
 			lastY = py;
@@ -1081,8 +1086,13 @@ public class Terminal extends Screen {
 		for (int i = 0; i < past.length; i++) {
 			if (Double.isNaN(past[i])) continue;
 			int px = x + 4 + (int) (i * step + step / 2), py = plot + clamp((high - past[i]) / (high - low), plotH);
-			// across, then up or down
-			if (lastX >= 0) {
+			if (lastX >= 0 && candles.get(i - 1).missing()) {
+				// nothing across a time without data
+				int start = x + 4 + (int) (i * step);
+				g.fill(start, Math.min(lastY, py), start + 1, Math.max(lastY, py) + 1, past[i] < 0 ? DOWN : GOLD);
+				g.fill(start, py, px + 1, py + 1, past[i] < 0 ? DOWN : GOLD);
+			} else if (lastX >= 0) {
+				// across, then up or down
 				g.fill(lastX, lastY, px, lastY + 1, past[i] < 0 ? DOWN : GOLD);
 				g.fill(px, Math.min(lastY, py), px + 1, Math.max(lastY, py) + 1, past[i] < 0 ? DOWN : GOLD);
 			}
@@ -1582,6 +1592,15 @@ public class Terminal extends Screen {
 		box(g, x, y, w, h, on ? 0xFF33363C : over ? RAISED : CARD, on ? 0xFF5C6066 : QUIET);
 		label(g, label, x, y, w, h, on || over ? TEXT : DIM);
 		hits.add(new Hit(x, y, w, h, action));
+	}
+
+	/** The mod's icon, 17x17: the two i's of "flipside", one dot low to buy and one high to sell. Odd sizes, so it sits in the middle. */
+	private static void logo(GuiGraphicsExtractor g, int x, int y) {
+		box(g, x, y, 17, 17, 0xFF0F1012, QUIET);
+		g.fill(x + 4, y + 4, x + 7, y + 11, TEXT);
+		g.fill(x + 4, y + 12, x + 7, y + 15, FlipsideClient.accent());
+		g.fill(x + 10, y + 2, x + 13, y + 5, GOLD);
+		g.fill(x + 10, y + 6, x + 13, y + 13, TEXT);
 	}
 
 	/** A button with a picture. color 0 is the one that button texts have. */

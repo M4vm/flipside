@@ -199,7 +199,7 @@ final class Panel {
 		Market.Price p = live.prices().get(item);
 		Flips.Settings now = FlipsideClient.planning();
 		Orders.Quote quote = FlipsideClient.orders().quote(name, live.deep().get(item));
-		List<Data.Point> day = Data.history(item, Data.Range.DAY, true);
+		List<Data.Point> day = Data.current(item, Data.Range.DAY, true);
 
 		Terminal.box(g, px, py, pw, ph, Terminal.BG, Terminal.QUIET);
 		int x = px + PAD, right = px + pw - PAD, y = py + PAD;

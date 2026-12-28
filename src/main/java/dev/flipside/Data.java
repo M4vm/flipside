@@ -29,22 +29,30 @@ import java.util.concurrent.TimeUnit;
 /** Cached market data for the terminal. Nothing here blocks the game. No Minecraft code. */
 final class Data {
 	enum Range {
-		HOUR("1H", "hour", 60_000), DAY("1D", "day", 300_000), WEEK("1W", "week", 3_600_000), MONTH("1M", null, 3_600_000);
+		HOUR("1H", "hour", 60_000, 120), DAY("1D", "day", 300_000, 900), WEEK("1W", "week", 3_600_000, 6 * 3600), MONTH("1M", null, 3_600_000, 3 * 86_400);
 
 		final String label, path;
-		final long ttl;
+		final long ttl, hole; // hole: points further apart than this many seconds have missing data between them
 
-		Range(String label, String path, long ttl) {
+		Range(String label, String path, long ttl, long hole) {
 			this.label = label;
 			this.path = path;
 			this.ttl = ttl;
+			this.hole = hole;
 		}
 	}
 
 	/** price is the lowest sell offer, bid the highest buy order, traded the items bought in 7 days (0 if unknown). */
 	record Point(String time, double price, double bid, double high, double low, double volume, double traded) {}
 
-	record Candle(String time, double open, double close, double bid, double high, double low, double volume) {}
+	record Candle(String time, double open, double close, double bid, double high, double low, double volume) {
+		/** Stands for a time without data. */
+		static final Candle MISSING = new Candle("", Double.NaN, Double.NaN, 0, Double.NaN, Double.NaN, 0);
+
+		boolean missing() {
+			return this == MISSING;
+		}
+	}
 
 	/** orders is how many orders share the price, 0 if unknown. */
 	record Level(double price, long amount, int orders) {
@@ -75,6 +83,10 @@ final class Data {
 
 	/** The last filled week, only the item that is shown needs one. */
 	private record Filled(List<Point> week, List<Point> day, List<Point> points) {}
+
+	private record Joined(List<Point> base, List<Point> hour, long at, List<Point> points) {}
+
+	private static final Map<String, Joined> JOINED = new HashMap<>(); // only used while drawing
 
 	private static final Map<String, Cached> HISTORY = new ConcurrentHashMap<>();
 	private static final Set<String> PENDING = ConcurrentHashMap.newKeySet();
@@ -219,20 +231,61 @@ final class Data {
 	}
 
 	static List<Point> fill(List<Point> week, List<Point> day) {
-		if (week.isEmpty() || day.isEmpty()) return week;
-		List<Point> out = new ArrayList<>(week);
-		long after = Forecast.seconds(week.getLast().time()) / 7200, slot = after;
-		for (Point p : day) {
-			long s = Forecast.seconds(p.time()) / 7200;
+		return fill(week, day, 7200);
+	}
+
+	/** Adds what comes after the end of a history from a finer one, as points of so many seconds. */
+	private static List<Point> fill(List<Point> coarse, List<Point> fine, int seconds) {
+		if (coarse.isEmpty() || fine.isEmpty()) return coarse;
+		List<Point> out = new ArrayList<>(coarse);
+		long after = Forecast.seconds(coarse.getLast().time()) / seconds, slot = after;
+		for (Point p : fine) {
+			long s = Forecast.seconds(p.time()) / seconds;
 			if (s <= after) continue;
 			if (s == slot) {
 				Point first = out.getLast();
 				out.set(out.size() - 1, new Point(first.time(), first.price(), first.bid(), Math.max(first.high(), p.high()), Math.min(first.low(), p.low()), first.volume(), first.traded()));
 			} else {
-				out.add(new Point(SECONDS.format(LocalDateTime.ofEpochSecond(s * 7200, 0, ZoneOffset.UTC)), p.price(), p.bid(), p.high(), p.low(), p.volume(), p.traded()));
+				out.add(new Point(SECONDS.format(LocalDateTime.ofEpochSecond(s * seconds, 0, ZoneOffset.UTC)), p.price(), p.bid(), p.high(), p.low(), p.volume(), p.traded()));
 				slot = s;
 			}
 		}
+		return out;
+	}
+
+	/**
+	 * History for showing, up to the live price. The site's 1D history ends up to 2 h ago, so its end comes from the 1H history. That one is only
+	 * downloaded for the item that is open (urgent), a list would need too many. Forecasts and marks use the plain history, they were tested with it.
+	 */
+	static List<Point> current(String id, Range range, boolean urgent) {
+		List<Point> base = history(id, range, urgent);
+		if (range == Range.WEEK) base = week(id);
+		if (base == null || base.isEmpty()) return base;
+		List<Point> hour = null;
+		if (range == Range.DAY) {
+			if (urgent) history(id, Range.HOUR, false);
+			Cached cached = HISTORY.get(id + "|" + Range.HOUR);
+			if (cached != null) hour = cached.points();
+		}
+		Snapshot live = live();
+		Market.Price price = live == null ? null : live.prices().get(id);
+		long at = price == null ? 0 : live.at();
+		String key = id + "|" + range;
+		Joined last = JOINED.get(key);
+		if (last == null || last.base() != base || last.hour() != hour || last.at() != at) {
+			JOINED.put(key, last = new Joined(base, hour, at, join(base, hour, price, at / 1000)));
+		}
+		return last.points();
+	}
+
+	/** hour and price can be null. at is the time of the price in seconds. */
+	static List<Point> join(List<Point> base, List<Point> hour, Market.Price price, long at) {
+		List<Point> out = hour == null ? base : fill(base, hour, 300);
+		if (out.isEmpty() || price == null) return out;
+		Point end = out.getLast();
+		if (at <= Forecast.seconds(end.time())) return out;
+		out = new ArrayList<>(out);
+		out.add(new Point(SECONDS.format(LocalDateTime.ofEpochSecond(at, 0, ZoneOffset.UTC)), price.ask(), price.bid(), price.ask(), price.ask(), end.volume(), end.traded()));
 		return out;
 	}
 
@@ -352,13 +405,47 @@ final class Data {
 		return out;
 	}
 
+	/** Groups points into about max candles. Where points are more than hole seconds apart, that time gets missing candles, as wide as it was long. */
+	static List<Candle> candles(List<Point> points, int max, long hole) {
+		List<Integer> starts = new ArrayList<>(List.of(0)); // the first point of each part without a hole
+		List<Long> holes = new ArrayList<>();
+		long[] times = points.stream().mapToLong(p -> Forecast.seconds(p.time())).toArray();
+		for (int i = 1; i < times.length; i++) {
+			if (times[i] - times[i - 1] <= hole) continue;
+			starts.add(i);
+			holes.add(times[i] - times[i - 1]);
+		}
+		if (holes.isEmpty()) return candles(points, max);
+		starts.add(points.size());
+		int slots = Math.min(max, points.size());
+		double whole = times[times.length - 1] - times[0], known = whole - holes.stream().mapToLong(Long::longValue).sum();
+		int[] empty = holes.stream().mapToInt(h -> Math.max(1, (int) Math.round(slots * h / whole))).toArray();
+		int left = Math.max(1, slots - java.util.Arrays.stream(empty).sum());
+		List<Candle> out = new ArrayList<>();
+		double close = Double.NaN;
+		for (int k = 0; k + 1 < starts.size(); k++) {
+			int from = starts.get(k), to = starts.get(k + 1);
+			double part = known <= 0 ? 0 : (times[to - 1] - times[from]) / known;
+			if (k > 0) for (int i = 0; i < empty[k - 1]; i++) out.add(Candle.MISSING);
+			group(out, points.subList(from, to), Math.max(1, (int) Math.round(left * part)), close);
+			close = out.getLast().close();
+		}
+		return out;
+	}
+
 	/** Groups points into at most max candles. */
 	static List<Candle> candles(List<Point> points, int max) {
 		List<Candle> out = new ArrayList<>();
+		group(out, points, max, Double.NaN);
+		return out;
+	}
+
+	/** before is the price the first candle starts at, if known. */
+	private static void group(List<Candle> out, List<Point> points, int max, double before) {
 		int n = Math.min(max, points.size());
 		for (int i = 0; i < n; i++) {
 			List<Point> group = points.subList(i * points.size() / n, (i + 1) * points.size() / n);
-			double open = out.isEmpty() ? group.getFirst().price() : out.getLast().close();
+			double open = Double.isNaN(before) ? group.getFirst().price() : before;
 			double close = group.getLast().price(), high = Math.max(open, close), low = Math.min(open, close), volume = 0;
 			for (Point p : group) {
 				high = Math.max(high, p.high());
@@ -366,8 +453,8 @@ final class Data {
 				volume += p.volume() / group.size();
 			}
 			out.add(new Candle(group.getLast().time(), open, close, group.getLast().bid(), high, low, volume));
+			before = close;
 		}
-		return out;
 	}
 
 	static double change(List<Point> points) {
