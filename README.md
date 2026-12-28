@@ -1,8 +1,7 @@
 <div align="center">
 
-# Flipside
+<h1><img src="docs/images/banner.png" alt="Flipside: a trading terminal for the Hypixel SkyBlock bazaar" width="900"></h1>
 
-**A trading terminal for the Hypixel SkyBlock bazaar.**
 Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 
 [![Release](https://img.shields.io/github/v/release/M4vm/flipside?color=5EE6C1&label=release)](https://github.com/M4vm/flipside/releases/latest)
