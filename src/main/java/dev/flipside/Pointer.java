@@ -42,7 +42,7 @@ final class Pointer {
 		if (!seen) return;
 		int rows = screen.getMenu().getRowCount();
 		List<Slot> slots = screen.getMenu().slots.subList(0, rows * 9);
-		List<String> names = slots.stream().map(s -> s.getItem().isEmpty() ? "" : s.getItem().getHoverName().getString().replaceAll("§.", "").strip()).toList();
+		List<String> names = slots.stream().map(s -> s.getItem().isEmpty() ? "" : Data.bare(s.getItem().getHoverName().getString())).toList();
 		if (names.contains("Buy Instantly")) { // the item's own page, so it was found
 			wanted = null;
 			return;

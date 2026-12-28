@@ -31,6 +31,7 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -47,8 +48,12 @@ import java.util.stream.Collectors;
 public class FlipsideClient implements ClientModInitializer {
 	public enum Kind { FLIP, NPC, CRAFT }
 
-	/** ingredients is only used for craft flips. One craft makes batch items, the ingredients are for the whole flip.qty(). */
-	public record Entry(Flips.Flip flip, String name, Kind kind, List<Market.Need> ingredients, int batch) {}
+	/** The lists are only used for craft flips. One craft makes batch items, ingredients and between (what you craft first) are for the whole flip.qty(). */
+	public record Entry(Flips.Flip flip, String name, Kind kind, List<Market.Need> ingredients, List<Market.Need> between, int batch) {
+		Entry(Flips.Flip flip, String name, Kind kind) {
+			this(flip, name, kind, List.of(), List.of(), 1);
+		}
+	}
 
 	private record Scan(List<Entry> entries, long at, double coins) {}
 
@@ -90,6 +95,7 @@ public class FlipsideClient implements ClientModInitializer {
 		ACCENTS.put("white", 0xFFE9EAEC);
 	}
 	/** What the terminal can open with. */
+	static final Searches SEARCHES = new Searches();
 	static final List<String> TABS = List.of("flips", "npc", "craft", "favorites");
 	/** The sounds for outbid alerts, by their name in the config. */
 	static final List<String> SOUNDS = List.of("arrow", "bell", "pling", "chime", "orb");
@@ -99,6 +105,11 @@ public class FlipsideClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		Orders.adoptOldFiles(FabricLoader.getInstance().getConfigDir());
 		Cache.open(FabricLoader.getInstance().getGameDir().resolve("flipside-cache"));
+		try {
+			SEARCHES.load(searchFile());
+		} catch (IOException | com.google.gson.JsonParseException e) {
+			LOG.warn("could not read your last searches", e);
+		}
 		try {
 			ORDERS.load(stateFile());
 		} catch (IOException | RuntimeException e) {
@@ -186,9 +197,12 @@ public class FlipsideClient implements ClientModInitializer {
 				KeyMapping.Category.register(Identifier.fromNamespaceAndPath("flipside", "main"))));
 		Pointer.register();
 		Hud.register();
+		Panel.register();
+		Shelf.register();
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			Pointer.tick(client);
 			OrderMenu.tick(client);
+			Panel.tick(client);
 			// chat lines need the items' names for their icons, so load them before the first one
 			if (!itemsKnown && client.player != null && client.player.tickCount % 20 == 0 && onSkyblock()) itemsKnown = Data.live() != null;
 			boolean pressed = false;
@@ -671,23 +685,26 @@ public class FlipsideClient implements ClientModInitializer {
 				Market.refreshElection();
 				Flips.Settings s = settings.withTax(tax()); // the mayor may only be known now
 				if (kind == Kind.FLIP) {
-					for (Flips.Flip f : Flips.scan(s, wanted)) found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
+					for (Flips.Flip f : Flips.scan(s, wanted)) found.add(new Entry(f, Flips.chatName(f.id()), kind));
 				} else if (kind == Kind.NPC) {
 					for (Flips.Flip f : fitting(Market.npcFlips(Data.latest().prices(), Flips.npcPrices(), s.withTop(Integer.MAX_VALUE)), wanted, s)) {
-						found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
+						found.add(new Entry(f, Flips.chatName(f.id()), kind));
 					}
 				} else {
-					List<Market.Recipe> recipes = Market.recipes();
 					Map<String, Market.Price> prices = Data.latest().prices();
-					for (Flips.Flip f : fitting(Market.craftFlips(prices, recipes, s.withTop(Integer.MAX_VALUE)), wanted, s)) {
-						// the recipe that gave this unit cost
-						Market.Recipe recipe = recipes.stream()
-								.filter(r -> r.out().equals(f.id()) && r.in().stream().allMatch(n -> prices.containsKey(n.id())))
-								.filter(r -> Math.abs(r.in().stream().mapToDouble(n -> n.qty() * (prices.get(n.id()).bid() + 0.1)).sum() / r.count() - f.buyAt()) < 0.001)
-								.findFirst().orElse(null);
-						List<Market.Need> needs = recipe == null ? List.of()
-								: recipe.in().stream().map(n -> new Market.Need(n.id(), f.qty() / recipe.count() * n.qty())).toList();
-						found.add(new Entry(f, Flips.name(f.id()), kind, needs, recipe == null ? 1 : recipe.count()));
+					Flips.npcPrices(); // loads the item list, it says what stacks
+					List<Market.Recipe> recipes = new ArrayList<>(Market.recipes());
+					recipes.addAll(Books.recipes(prices.keySet()));
+					Map<String, Market.Recipe> ways = new HashMap<>();
+					List<Flips.Flip> flips = new ArrayList<>();
+					for (Market.Craft c : Market.crafts(prices, recipes, s)) {
+						if (flips.size() >= s.top() * 3 || !wanted.takes(c.flip(), s.coins())) continue;
+						flips.add(c.flip());
+						ways.put(c.flip().id(), c.recipe());
+					}
+					for (Flips.Flip f : Flips.checked(flips, prices, s)) {
+						Market.Recipe way = ways.get(f.id());
+						found.add(new Entry(f, Flips.chatName(f.id()), kind, needs(way.in(), f, way), needs(way.between(), f, way), way.count()));
 					}
 				}
 			} catch (IOException | InterruptedException | RuntimeException e) {
@@ -700,6 +717,11 @@ public class FlipsideClient implements ClientModInitializer {
 				if (failure == null) SCANS.put(kind, new Scan(found, System.currentTimeMillis(), settings.coins()));
 			});
 		});
+	}
+
+	/** What the whole flip needs of these. */
+	private static List<Market.Need> needs(List<Market.Need> each, Flips.Flip f, Market.Recipe r) {
+		return each.stream().map(n -> new Market.Need(n.id(), f.qty() / r.count() * n.qty())).toList();
 	}
 
 	private static List<Flips.Flip> fitting(List<Flips.Flip> all, Flips.Filter wanted, Flips.Settings s) {
@@ -795,10 +817,12 @@ public class FlipsideClient implements ClientModInitializer {
 			Set<String> wanted = client.submit(() -> ORDERS.open.stream().filter(o -> !o.filled).map(o -> o.name).collect(Collectors.toSet())).join();
 			if (wanted.isEmpty()) return;
 			Map<String, Data.Book> prices = Flips.books(wanted);
+			Data.Snapshot live = Data.latest();
 			client.execute(() -> {
 				if (client.player == null) return;
 				checkTax(prices);
 				estimate();
+				ORDERS.follow(live);
 				for (Orders.Order o : ORDERS.open) {
 					Data.Book best = prices.get(o.name);
 					if (best == null || o.filled || o.expired) continue;
@@ -815,6 +839,24 @@ public class FlipsideClient implements ClientModInitializer {
 		} catch (IOException | RuntimeException e) {
 			// try again on the next run; an escaped exception would stop the timer
 		}
+	}
+
+	/** Your last searches without the one in this menu's title. A new one is saved. */
+	static List<String> searches(String title) {
+		List<String> old = SEARCHES.before(null);
+		String open = SEARCHES.seen(title);
+		if (!SEARCHES.before(null).equals(old)) {
+			try {
+				SEARCHES.save(searchFile());
+			} catch (IOException e) {
+				LOG.warn("could not save your last searches", e);
+			}
+		}
+		return SEARCHES.before(open);
+	}
+
+	private static Path searchFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("flipside-searches.json");
 	}
 
 	private static Path configFile() {
@@ -852,6 +894,8 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("accent", "mint");
 		p.setProperty("windowSize", "90");
 		p.setProperty("firstTab", "flips");
+		p.setProperty("panel", "true");
+		p.setProperty("favoritesPanel", "true");
 		return p;
 	}
 

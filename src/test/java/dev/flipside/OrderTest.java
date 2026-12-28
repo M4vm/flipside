@@ -53,6 +53,8 @@ public class OrderTest {
 		shard.rate = 25; check(shard.queue().endsWith("about 4 h"), shard.queue());
 		t.look(soul, new Data.Book(java.util.List.of(), java.util.List.of(new Data.Level(44975.5, 7), new Data.Level(44975.1, 2000), new Data.Level(44000, 9)))); check(soul.ahead == 7, "ahead of a buy order");
 		menu(dir);
+		follow();
+		quote();
 		System.out.println("all order tests passed");
 	}
 	static Orders.Listed read(String title, String... lore) { return Orders.listed(title, java.util.List.of(lore)); }
@@ -112,6 +114,33 @@ public class OrderTest {
 		check(told.alert(sold, asks(9, 60, 10, 100), 50) && !told.alert(sold, asks(9, 70, 10, 100), 50), "told once there are enough");
 		sold.outbid = false; // a new price from the menu
 		check(!told.alert(sold, asks(9, 5, 10, 100), 50) && told.alert(sold, asks(9, 60, 10, 100), 50), "starts over");
+	}
+	static void quote() {
+		var o = new Orders(); var bids = java.util.List.of(new Data.Level(10, 5, 1), new Data.Level(9, 5, 1)); var asks = java.util.List.of(new Data.Level(12.5, 5, 1)); var book = new Data.Book(asks, bids);
+		check(o.quote("Coal", book).equals(new Orders.Quote(10.1, 12.4, false, false)), "just better than the best: " + o.quote("Coal", book));
+		check(o.quote("Coal", new Data.Book(java.util.List.of(new Data.Level(10.1, 5, 1)), bids)).equals(new Orders.Quote(10, 10.1, false, false)), "no room in between, so it doesn't trade at once");
+		check(o.quote("Coal", new Data.Book(java.util.List.of(new Data.Level(10.2, 5, 1)), bids)).equals(new Orders.Quote(10.1, 10.1, false, false)), "one step of room");
+		o.onChat("[Bazaar] Buy Order Setup! 5x Coal for 50 coins.", 0.01);
+		check(o.quote("Coal", book).equals(new Orders.Quote(10, 12.4, true, false)) && !o.quote("Wheat", book).ownBuy(), "doesn't beat your own order");
+		check(o.quote("Coal", new Data.Book(asks, java.util.List.of(new Data.Level(10, 9, 2)))).buy() == 10.1, "someone else is at that price too");
+		check(Flips.plain(412063.5).equals("412063.5") && Flips.plain(13_500_003.0).equals("13500003") && Flips.plain(0.1).equals("0.1") && Flips.plain(1234.96).equals("1235"), "numbers for a sign");
+	}
+	static Data.Book left(double price, long amount, int orders) { return new Data.Book(java.util.List.of(new Data.Level(9, 5000, 3), new Data.Level(price, amount, orders)), java.util.List.of()); }
+	static void follow() {
+		long[] now = {10_000_000}; var o = new Orders(); o.clock = () -> now[0]; long later = now[0] + 100_000;
+		o.onChat("[Bazaar] Sell Offer Setup! 1,000x Coal for 9,900 coins.", 0.01); var coal = o.open.getFirst();
+		o.follow(coal, left(10, 1, 1), now[0] + 60_000); check(!coal.live && coal.traded == 0, "the order book may be older than the order");
+		o.follow(coal, left(10, 1000, 1), later); check(coal.live && coal.traded == 0 && coal.progress().isEmpty(), "nothing yet");
+		o.follow(coal, left(10, 460, 1), later); check(coal.live && coal.progress().equals("54%"), "alone at this price: " + coal.traded);
+		o.follow(coal, left(10, 700, 1), later); check(coal.traded == 540, "never goes back");
+		o.follow(coal, left(10, 5000, 1), later); check(!coal.live && coal.traded == 540, "more than yours, so it is someone else's");
+		o.follow(coal, left(10, 5000, 2), later); check(!coal.live && coal.traded == 540, "shared, nothing to learn");
+		o.follow(coal, left(10, 300, 2), later); check(!coal.live && coal.traded == 700, "shared, but at least 700 are gone");
+		o.follow(coal, left(10, 1, 0), later); o.follow(coal, left(11, 1, 1), later); check(coal.traded == 700, "unknown number of orders, or another price");
+		coal.rate = 1000; now[0] += 1_800_000; o.follow(coal, left(10, 200, 1), now[0]); o.follow(coal, left(10, 100, 1), now[0]);
+		check(o.ledger.measuredHours() == 0.5 && coal.counted == 800 && coal.traded == 900, "counts for the fill speed every half hour");
+		o.onChat("[Bazaar] Sell Offer Setup! 1,000x Coal for 9,900 coins.", 0.01); o.follow(coal, left(10, 20, 1), now[0]); check(!coal.live && coal.traded == 900, "two of your own at one price can't be told apart");
+		coal.filled = true; o.follow(coal, left(10, 20, 1), now[0]); check(coal.traded == 900, "filled");
 	}
 	static Data.Book asks(double... v) { var out = new java.util.ArrayList<Data.Level>(); for (int i = 0; i < v.length; i += 2) out.add(new Data.Level(v[i], (long) v[i + 1])); return new Data.Book(out, java.util.List.of()); }
 }

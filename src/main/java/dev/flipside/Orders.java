@@ -29,6 +29,7 @@ final class Orders {
 		double rate;       // items per hour the whole bazaar trades on this side, 0 if not known yet
 		long placedAt;
 		long filledAt;     // 0 if not known
+		transient boolean live; // the bazaar's order book shows how much of it is left
 		transient long ahead; // items other players have at better prices, which trade before yours
 
 		Order(boolean buy, int qty, String name, double price, long placedAt) {
@@ -118,6 +119,7 @@ final class Orders {
 	private static final Pattern PRICE = Pattern.compile("^Price per unit: ([\\d,.]+) coins?");
 	private static final Pattern CLAIMABLE = Pattern.compile("^You have ([\\d,.]+[kMB]?) (?:items?|coins?) to claim");
 	private static final Pattern OWNER = Pattern.compile("^By: (?:\\[[^]]+] )?(\\S+)");
+	private static final long SETTLED = 90_000; // Hypixel's data is up to a minute old
 	private static final long PART = 30 * 60_000; // an open order counts for the fill speed this often
 
 	// anchored at the start, so another player's chat line can't fake one
@@ -143,6 +145,7 @@ final class Orders {
 	final List<Order> open = new ArrayList<>();
 	private double used;
 	private String day = "";
+	private Data.Snapshot followed;
 
 	/** Coins counted towards today's limit. Resets at 00:00 GMT. */
 	double used() {
@@ -292,6 +295,37 @@ final class Orders {
 		return found;
 	}
 
+	/** Reads from the order book how much of each open order has traded. Does nothing if it has seen this snapshot. */
+	void follow(Data.Snapshot bazaar) {
+		if (bazaar == followed) return;
+		followed = bazaar;
+		for (Order o : open) {
+			String id = bazaar.idByName().get(o.name);
+			if (id != null) follow(o, bazaar.deep().get(id), bazaar.at());
+		}
+	}
+
+	/** at is when the order book was downloaded. */
+	void follow(Order o, Data.Book book, long at) {
+		o.live = false;
+		// right after placing it, the order book can still be the one from before
+		if (o.filled || o.expired || at - o.placedAt < SETTLED) return;
+		Data.Level level = (o.buy ? book.bids() : book.asks()).stream().filter(l -> Math.abs(l.price() - o.price) <= o.tolerance())
+				.min(Comparator.comparingDouble(l -> Math.abs(l.price() - o.price))).orElse(null);
+		if (level == null || level.orders() < 1) return;
+		if (open.stream().anyMatch(x -> x != o && !x.filled && x.buy == o.buy && x.name.equals(o.name) && Math.abs(x.price - level.price()) <= x.tolerance())) return;
+		if (level.orders() == 1 && level.amount() > o.qty) return; // someone else's
+		// alone at this price, what is left there is yours. With others it can't be more than all of it, so at least the rest has traded
+		o.traded = Math.max(o.traded, (int) Math.max(0, o.qty - level.amount()));
+		o.live = level.orders() == 1;
+		long now = clock.getAsLong();
+		if (o.live && o.rate > 0 && now - o.start() >= PART) {
+			measure(o, o.traded);
+			o.since = now;
+			o.counted = o.traded;
+		}
+	}
+
 	/** Compares an order with the bazaar. Returns true if another player is ahead of it. Your own better orders don't count. */
 	boolean look(Order o, Data.Book book) {
 		o.ahead = 0;
@@ -310,6 +344,24 @@ final class Orders {
 		}
 		if (o.ahead > 0) o.second = false;
 		return o.ahead > 0;
+	}
+
+	/** Prices for a new order that is just the best one. If your own order already is, there is no use in beating it, so that is its price. */
+	record Quote(double buy, double sell, boolean ownBuy, boolean ownSell) {}
+
+	Quote quote(String name, Data.Book book) {
+		double bid = book.bid(), ask = book.ask();
+		boolean ownBuy = own(name, true, book.bids()), ownSell = own(name, false, book.asks());
+		// without room between them, a better price would trade at once
+		boolean room = ask - bid > 0.15;
+		return new Quote(ownBuy || !room ? bid : Math.round(bid * 10 + 1) / 10.0, ownSell || !room ? ask : Math.round(ask * 10 - 1) / 10.0, ownBuy, ownSell);
+	}
+
+	/** True if the best price is one order, and that is yours. */
+	private boolean own(String name, boolean buy, List<Data.Level> levels) {
+		if (levels.isEmpty() || levels.getFirst().orders() != 1) return false;
+		double best = levels.getFirst().price();
+		return open.stream().anyMatch(o -> !o.filled && !o.expired && o.buy == buy && o.name.equals(name) && Math.abs(o.price - best) <= o.tolerance());
 	}
 
 	/** Looks at an order again. Returns true if you should be told now that it is outbid: once, and only from this many items ahead. */

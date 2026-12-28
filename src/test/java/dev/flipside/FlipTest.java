@@ -57,7 +57,8 @@ public class FlipTest {
 		check(Flips.checkHistory(withAsk(1060), history(24), s) != null, "24 points are enough");
 		check(Flips.checkHistory(withAsk(1060), history(23), s) == null, "23 points are too few");
 
-		check(Flips.guessName("ENCHANTMENT_ULTIMATE_WISE_5").equals("Wise"), "enchantment name");
+		check(Flips.guessName("ENCHANTMENT_ULTIMATE_LEGION_5").equals("Legion"), "enchantment name");
+		check(Flips.chatName("ENCHANTMENT_ULTIMATE_WISE_5").equals("Ultimate Wise V") && Flips.chatName("ENCHANTMENT_ULTIMATE_REITERATE_1").equals("Duplex I"), "names that the id doesn't have");
 		check(Flips.guessName("ESSENCE_WITHER").equals("Wither Essence"), "essence name");
 		check(Flips.plainName("%%red%%Volcanic Rock").equals("Volcanic Rock") && Flips.plainName("§cRed Gift").equals("Red Gift"), "colour codes");
 		var ranked = new java.util.ArrayList<String>();

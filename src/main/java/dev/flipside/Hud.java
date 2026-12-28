@@ -22,7 +22,8 @@ final class Hud {
 		Minecraft client = Minecraft.getInstance();
 		List<Orders.Order> orders = FlipsideClient.orders().open;
 		if (orders.isEmpty() || !FlipsideClient.hudShown() || client.gui.screen() instanceof Terminal || client.gui.screen() instanceof HudMove || client.debugEntries.isOverlayVisible() || !FlipsideClient.onSkyblock()) return;
-		list(g, left(g.guiWidth()), top(g.guiHeight()));
+		int x = left(g.guiWidth()), y = top(g.guiHeight());
+		if (!Panel.covers(x, y, WIDTH, height()) && !Shelf.covers(x, y, WIDTH, height())) list(g, x, y);
 	}
 
 	static int left(int width) {

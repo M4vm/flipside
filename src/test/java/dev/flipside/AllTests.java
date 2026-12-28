@@ -12,5 +12,6 @@ public class AllTests {
 		LookTest.main(args);
 		LedgerTest.main(args);
 		CacheTest.main(args);
+		SearchesTest.main(args);
 	}
 }

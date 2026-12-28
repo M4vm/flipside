@@ -23,13 +23,16 @@ import java.util.Map;
  * Price history comes from SkyCofl: https://sky.coflnet.com/data
  */
 public final class Flips {
-	private static final int MAX_ORDER = 71_680;
-	private static final double HANDLING = 0.5; // hours a flip costs on top of waiting, from the ranking replay
+	static final int MAX_ORDER = 71_680;
+	static final double HANDLING = 0.5; // hours a flip costs on top of waiting, from the ranking replay
+	private static final double LOAD = 1 / 60.0; // hours to claim a full inventory and to craft, sell or offer it. A guess
+	private static final int SLOTS = 36;
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 	private static final long DAY_MS = 24 * 3_600_000;
 	private static volatile Map<String, String> names;
 	private static volatile Map<String, Look> looks = Map.of();
 	private static Map<String, Double> npcPrices = Map.of();
+	private static volatile java.util.Set<String> single = java.util.Set.of(); // items that don't stack
 	private static long itemsUntil; // when to ask for a newer item list
 
 	public record Settings(double coins, int slots, double tax, double share, double maxHours,
@@ -93,12 +96,31 @@ public final class Flips {
 		}
 	}
 
-	/** qty is for the ranking, so at most maxHours of trades. most is only what the bazaar or the NPC allows. */
+	/** qty is for the ranking, so at most maxHours of trades. most is only what the bazaar or the NPC allows. work is the hours you are busy with it. */
 	public record Flip(String id, double ask, double buyAt, double sellAt, double profit,
-			int qty, int most, double hours, double score) {
-		Flip withScore(double s) {
-			return new Flip(id, ask, buyAt, sellAt, profit, qty, most, hours, s);
+			int qty, int most, double hours, double score, double work) {
+		public Flip(String id, double ask, double buyAt, double sellAt, double profit, int qty, int most, double hours, double score) {
+			this(id, ask, buyAt, sellAt, profit, qty, most, hours, score, HANDLING);
 		}
+
+		/** With the coins per hour of waiting and work as the score. */
+		static Flip of(String id, double ask, double buyAt, double sellAt, double profit, int qty, int most, double hours, double work) {
+			return new Flip(id, ask, buyAt, sellAt, profit, qty, most, hours, profit * qty / (hours + work), work);
+		}
+
+		Flip withScore(double s) {
+			return new Flip(id, ask, buyAt, sellAt, profit, qty, most, hours, s, work);
+		}
+	}
+
+	/** Hours it takes to carry this many items through your inventory. */
+	static double carrying(String id, double items) {
+		return items / (SLOTS * stack(id)) * LOAD;
+	}
+
+	/** How many of an item fit in one slot. 64 until the item list has loaded. */
+	static int stack(String id) {
+		return id.startsWith("ENCHANTMENT_") || single.contains(id) ? 1 : 64;
 	}
 
 	/** Returns null if the product is not worth flipping with these settings. */
@@ -116,7 +138,7 @@ public final class Flips {
 		int qty = (int) Math.min(Math.min(MAX_ORDER, s.affordable(buyAt)), s.maxHours() / hoursPerItem);
 		if (qty < 1) return null;
 		double hours = qty * hoursPerItem;
-		return new Flip(id, ask, buyAt, sellAt, profit, qty, MAX_ORDER, hours, profit * qty / (hours + HANDLING));
+		return Flip.of(id, ask, buyAt, sellAt, profit, qty, MAX_ORDER, hours, HANDLING);
 	}
 
 	/** Returns the flip with a risk-adjusted score, or null if the history rejects it. */
@@ -135,7 +157,7 @@ public final class Flips {
 		double sigma = Math.sqrt(variance) / Math.sqrt(2); // 2 h samples -> hourly
 
 		double penalty = s.risk() * sigma * f.buyAt() * Math.sqrt(f.hours());
-		double score = (f.profit() - penalty) * f.qty() / (f.hours() + HANDLING);
+		double score = (f.profit() - penalty) * f.qty() / (f.hours() + f.work());
 		return score > 0 ? f.withScore(score) : null;
 	}
 
@@ -147,7 +169,11 @@ public final class Flips {
 			if (f != null && filter.takes(f, s.coins())) candidates.add(f);
 		}
 		candidates.sort(Comparator.comparingDouble(Flip::score).reversed());
+		return checked(candidates, Data.latest().prices(), s);
+	}
 
+	/** Blocking. Takes the best of these flips after a look at the past week of the items they sell: jumpy prices lower a flip, marked ones count half. */
+	static List<Flip> checked(List<Flip> candidates, Map<String, Market.Price> prices, Settings s) throws InterruptedException {
 		List<Flip> checked = new ArrayList<>();
 		java.util.Set<String> marked = new java.util.HashSet<>();
 		for (Flip f : candidates.subList(0, Math.min(candidates.size(), s.top() * 3))) {
@@ -155,7 +181,7 @@ public final class Flips {
 				List<Data.Point> week = Data.weekNow(f.id());
 				Flip ok = checkHistory(f, week, s);
 				if (ok == null) continue;
-				Inflation.Check check = Inflation.check(f.ask(), f.buyAt() - 0.1, week);
+				Inflation.Check check = Inflation.check(f.ask(), prices.get(f.id()).bid(), week);
 				if (check != null && check.collapsed()) continue;
 				checked.add(ok);
 				if (check != null && check.level() != Inflation.Level.NORMAL) marked.add(f.id());
@@ -246,16 +272,19 @@ public final class Flips {
 		Map<String, String> loaded = new HashMap<>();
 		Map<String, Look> seen = Look.bundled(); // the list goes over it
 		Map<String, Double> npc = new HashMap<>();
+		java.util.Set<String> alone = new java.util.HashSet<>();
 		for (JsonElement e : JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("items")) {
 			JsonObject item = e.getAsJsonObject();
 			String id = item.get("id").getAsString();
 			loaded.put(id, plainName(item.get("name").getAsString()));
 			Look look = Look.of(item);
 			if (look != null) seen.put(id, look);
+			if (item.has("unstackable") && item.get("unstackable").getAsBoolean()) alone.add(id);
 			if (item.has("npc_sell_price")) npc.put(id, item.get("npc_sell_price").getAsDouble());
 		}
 		looks = seen;
 		npcPrices = npc;
+		single = alone;
 		names = loaded;
 	}
 
@@ -281,6 +310,8 @@ public final class Flips {
 	}
 
 	static String guessName(String id) {
+		String book = id.startsWith("ENCHANTMENT_") ? Books.name(id) : null;
+		if (book != null) return book;
 		if (id.startsWith("ENCHANTMENT_")) id = id.substring(12).replaceFirst("^ULTIMATE_", "").replaceFirst("_\\d+$", "");
 		else if (id.startsWith("ESSENCE_")) id = id.substring(8) + "_ESSENCE";
 		else if (id.startsWith("SHARD_")) id = id.substring(6) + "_SHARD";
@@ -295,6 +326,12 @@ public final class Flips {
 
 	static boolean positive(JsonObject o, String key) {
 		return o.has(key) && !o.get(key).isJsonNull() && o.get(key).getAsDouble() > 0;
+	}
+
+	/** A price as you would type it into a sign: no commas, and a decimal only if there is one. */
+	static String plain(double price) {
+		long tenths = Math.round(price * 10);
+		return tenths % 10 == 0 ? String.valueOf(tenths / 10) : tenths / 10 + "." + tenths % 10;
 	}
 
 	static double median(double[] values) {

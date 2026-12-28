@@ -17,7 +17,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 </div>
 
 > [!IMPORTANT]
-> Flipside never places, claims or cancels orders, never clicks in menus and never fills in prices. One click of yours sends at most one command.
+> Flipside never places, claims or cancels orders, never clicks in menus and never fills in prices. It can copy a number when you click a button, pasting it is up to you. One click of yours sends at most one command.
 > Hypixel does not approve mods, so **you use it at your own risk**.
 
 ## Features
@@ -25,6 +25,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 **Find flips**
 - Ranks bazaar flips by coins per hour, using live prices, real trade volume, tax and how risky the price is
 - Tabs for bazaar, NPC and craft flips, a search for every bazaar item, and favorites
+- Craft flips include combining enchanted books, and crafting an ingredient yourself when that is cheaper
 - Works out the quantity, fill time and profit from your purse
 - Warns about prices that look inflated and margins that are unusually wide
 
@@ -33,7 +34,14 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - An 80% price range for the next hour or the next 24 hours, fitted and tested on past prices of over 100 items
 - Shows how an item usually moves under the current mayor, when past terms show a clear pattern
 
+**Place orders faster**
+- A panel next to an item's bazaar menu shows the prices for a new order, the profit and the usual price
+- Next to a bazaar search it lists your last 5 searches, one click searches again
+- Your favorite items stand right of the bazaar's menus, with prices when you point at one. Add an item with the star in the panel or the terminal
+- Copy buttons for the price and the amount. You paste them into the sign yourself with Ctrl+V
+
 **Follow your orders**
+- Shows how much of each order has traded, read from the bazaar's public order book
 - Tells you with a sound when you are outbid, how many items are ahead of you and how long they need
 - Shows your orders on screen while you play
 - Tracks your real profit after tax, per day and per item
@@ -69,12 +77,13 @@ Press **B** on SkyBlock, or type `/flips`. You can change the key under *Options
 
 1. Pick a flip on the left. The box on the bottom right shows the prices, quantity, fill time and profit.
 2. Click **Open in bazaar**. The mod searches for the item and frames it in the results. You click it and place the order yourself.
+   The panel on the left has copy buttons for the price and the amount. The one the menu asks for is highlighted.
 3. If you get outbid, click **Orders** in the popup or the chat line to open your bazaar orders.
 
 Press **E** or **Esc** to close the terminal.
 
 > [!TIP]
-> Open your bazaar orders once in a while. The mod reads there how much of each order has traded, and picks up orders it hasn't seen.
+> Open your bazaar orders once in a while. The mod reads there exactly how much of each order has traded, and picks up orders it hasn't seen.
 
 ### Commands
 
@@ -103,6 +112,8 @@ Press **E** or **Esc** to close the terminal.
 | **wide gap** | The difference between buying and selling is unusually large and may shrink. Marked flips count half in the ranking |
 | **24 h (80%)** | About 80% of past prices ended inside this range, and half of them in its darker part. Odds, not a promise |
 | **You buy, You sell, Paid** | Your own prices as lines in the graph |
+| Bar next to an order | How much of it has traded. Exact while you are alone at your price. If others share it, at least this much, and it can lag behind. Starts about 90 seconds after you place the order |
+| **Craft first** | Ingredients that are cheaper to craft than to buy. The list above it has what to buy |
 | **Best, Outbid, Claim, Expired** | The state of your order |
 | **2nd** | Only your own other order is better, so you are not outbid |
 | Gold or white frame on a slot | Outbid, or ready to claim |
@@ -127,7 +138,7 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 | `slots` | `14` | How many order slots you have |
 | `tax` | `0.0125` | Your bazaar tax. The mod corrects it from your sell offers. The Derpy tax is added automatically |
 | `maxHours` | `2` | The ranking counts what trades within this many hours |
-| `minHourly` | `100` | Leaves out items that trade less than this per hour |
+| `minHourly` | `100` | Leaves out items that trade less than this per hour. Doesn't count for enchanted books in the craft tab |
 | `risk` | `1.0` | How strongly jumpy prices lower an item's rank |
 | `maxZ` | `3.0` | Leaves out items priced too far above their usual price. Higher allows more |
 | `share` | `0.1` | The share of trades your orders are expected to get, until the mod has learned it |
@@ -136,6 +147,8 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 | `alertSound`, `alertTone`, `alertVolume` | `true`, `arrow`, `100` | The sound when you are outbid: `arrow`, `bell`, `pling`, `chime` or `orb` |
 | `alertFrom` | `1` | No outbid alert while fewer items than this are at better prices |
 | `chat` | `true` | The mod's own bazaar chat lines |
+| `panel` | `true` | The panel next to the bazaar's menus: prices with copy buttons, or your last searches |
+| `favoritesPanel` | `true` | Your favorite items right of the bazaar's menus |
 | `hud`, `hudX`, `hudY` | `true`, `4`, `4` | The order list on screen and its position |
 | `firstTab` | `flips` | What the terminal opens with: `flips`, `npc`, `craft` or `favorites` |
 | `windowSize` | `90` | How many percent of the game window it covers |
@@ -151,6 +164,7 @@ Price history and the item list are kept in the `flipside-cache` folder next to 
 - Profit only counts items that you both bought and sold on the bazaar while the mod was running.
 - Orders are not kept apart per SkyBlock profile. Opening the orders menu on another profile replaces the list.
 - Craft flips don't check whether you have unlocked the recipe.
+- NPC and craft flips rank lower the more items you have to carry, craft or combine. How long that takes is an estimate.
 - The mod loads prices from the Hypixel API and SkyCofl. It only asks for items by their id and never sends your name, purse or orders.
 
 ## Build it yourself
@@ -171,6 +185,7 @@ The jar ends up in `build/libs/`. The build also runs the offline tests.
 
 - Price history: [SkyCofl](https://sky.coflnet.com/data)
 - Live prices, items and elections: [Hypixel API](https://api.hypixel.net/)
+- Which enchanted books can be combined, and their names: [Hypixel SkyBlock Wiki](https://hypixelskyblock.minecraft.wiki/)
 - Craft recipes and some icons: [NotEnoughUpdates-REPO](https://github.com/NotEnoughUpdates/NotEnoughUpdates-REPO), MIT, see [`recipes-LICENSE.txt`](src/main/resources/recipes-LICENSE.txt)
 
 ## License

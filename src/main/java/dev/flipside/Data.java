@@ -46,7 +46,12 @@ final class Data {
 
 	record Candle(String time, double open, double close, double bid, double high, double low, double volume) {}
 
-	record Level(double price, long amount) {}
+	/** orders is how many orders share the price, 0 if unknown. */
+	record Level(double price, long amount, int orders) {
+		Level(double price, long amount) {
+			this(price, amount, 0);
+		}
+	}
 
 	/** asks and bids are best first. */
 	record Book(List<Level> asks, List<Level> bids) {
@@ -154,6 +159,16 @@ final class Data {
 				.map(idByName::get).toList();
 	}
 
+	/** True for the title of a bazaar menu where you look for items or orders. Not for the steps of a new order. */
+	static boolean bazaar(String title) {
+		return title.matches("(\\(\\d+/\\d+\\) )?(Bazaar|Farming|Mining|Combat|Woods & Fishes|Oddities) ➜.*|(Your|Co-op) Bazaar Orders");
+	}
+
+	/** An item's name without colours and the symbol in front of gemstones. */
+	static String bare(String name) {
+		return name.replaceAll("§.", "").replaceFirst("^[^\\p{L}\\p{N}]+", "").strip();
+	}
+
 	/** Where the wanted name is in a menu. An enchantment without its own level there is looked for without the level. */
 	static List<Integer> sameName(List<String> names, String wanted) {
 		String name = names.contains(wanted) ? wanted : wanted.replaceFirst(" [IVX]+$", "");
@@ -169,7 +184,7 @@ final class Data {
 		if (orders == null) return out;
 		for (JsonElement e : orders) {
 			JsonObject o = e.getAsJsonObject();
-			out.add(new Level(o.get("pricePerUnit").getAsDouble(), o.get("amount").getAsLong()));
+			out.add(new Level(o.get("pricePerUnit").getAsDouble(), o.get("amount").getAsLong(), o.has("orders") ? o.get("orders").getAsInt() : 0));
 		}
 		out.sort(bestFirst);
 		return out;

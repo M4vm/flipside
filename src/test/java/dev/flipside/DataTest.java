@@ -41,6 +41,9 @@ public class DataTest {
 		var menu=List.of("","Coal","Enchanted Coal","Coal Block","Sharpness");
 		check(Data.sameName(menu,"Coal").equals(List.of(1))&&Data.sameName(menu,"Wheat").isEmpty(),"exact name in a menu");
 		check(Data.sameName(menu,"Sharpness VI").equals(List.of(4))&&Data.sameName(List.of("Sharpness","Sharpness VI"),"Sharpness VI").equals(List.of(1)),"enchantment levels");
+		if (!Data.bare("§5✧ Fine Topaz Gemstone").equals("Fine Topaz Gemstone") || !Data.bare("§9Bobbin' Time III ").equals("Bobbin' Time III")) throw new AssertionError("names in menus");
+		for (String t : new String[] {"Bazaar ➜ Mining", "Bazaar ➜ \"Sand\"", "Oddities ➜ Soulflow", "(12/12) Oddities ➜ Shards", "Woods & Fishes ➜ Raw Cod", "Co-op Bazaar Orders"}) if (!Data.bazaar(t)) throw new AssertionError(t);
+		for (String t : new String[] {"Museum ➜ Weapons", "How many do you want?", "Confirm Buy Order", "Large Chest", ""}) if (Data.bazaar(t)) throw new AssertionError(t);
 		System.out.println("all data tests passed");
 	}
 }
