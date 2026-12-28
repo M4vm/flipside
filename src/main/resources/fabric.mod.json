@@ -9,6 +9,7 @@
 	"contact": { "homepage": "https://github.com/M4vm/flipside", "sources": "https://github.com/M4vm/flipside", "issues": "https://github.com/M4vm/flipside/issues" },
 	"environment": "client",
 	"entrypoints": { "client": ["dev.flipside.FlipsideClient"] },
+	"mixins": ["flipside.mixins.json"],
 	"depends": { "fabricloader": ">=0.20.1", "minecraft": "~${minecraft_version}", "java": ">=25", "fabric-api": "*" },
 	"breaks": { "bazaarflips": "*" }
 }

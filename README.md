@@ -49,6 +49,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 
 **Make it yours**
 - A settings menu for flip filters, hidden items, alert sounds, accent colors, the window size and more
+- Three looks for the bazaar's own menus: `Terminal`, `Cards` and `Glass`. Buttons stay where they are, favorites get a star, and your orders show how much has traded. You can keep Minecraft's own look too
 
 **Cleaner chat**
 - Replaces the bazaar messages with one short line each. Point at a line for the details, click it for the graph
@@ -152,6 +153,7 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 | `hud`, `hudX`, `hudY` | `true`, `4`, `4` | The order list on screen and its position |
 | `firstTab` | `flips` | What the terminal opens with: `flips`, `npc`, `craft` or `favorites` |
 | `windowSize` | `90` | How many percent of the game window it covers |
+| `bazaarLook` | `terminal` | The look of the bazaar's menus: `terminal`, `cards`, `glass` or `minecraft` (the normal chest) |
 | `accent` | `mint` | `mint`, `blue`, `purple`, `orange`, `pink` or `white` |
 
 Your orders are saved in `config/flipside-state.json` and your profits in `config/flipside-profit.json`.

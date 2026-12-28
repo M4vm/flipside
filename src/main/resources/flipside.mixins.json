@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "dev.flipside.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["AbstractContainerScreenMixin", "ContainerScreenMixin"],
+	"injectors": { "defaultRequire": 1 }
+}

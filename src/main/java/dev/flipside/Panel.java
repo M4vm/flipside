@@ -23,7 +23,7 @@ import java.util.Set;
 final class Panel {
 	private static final int PAD = 7, NARROW = 106, WIDE = 150, GAP = 6, COPY = 37, ROW = 23, LINE = 11;
 	private static final String AMOUNT = "How many do you want?", BUY = "How much do you want to pay?", SELL = "At what price are you selling?";
-	private static final Set<String> STEPS = Set.of(AMOUNT, BUY, SELL, "How many are you selling?", "Confirm Buy Order", "Confirm Sell Offer", "Confirm Instant Buy", "Confirm Instant Sell");
+	private static final Set<String> STEPS = MenuLook.STEPS;
 
 	private record Hit(int x, int y, int w, int h, Runnable action) {}
 
@@ -41,8 +41,7 @@ final class Panel {
 
 	static void register() {
 		ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
-			if (!(screen instanceof ContainerScreen chest)) return;
-			ScreenEvents.afterExtract(screen).register((same, g, mouseX, mouseY, delta) -> draw(client, chest, g, mouseX, mouseY));
+			if (!(screen instanceof ContainerScreen)) return;
 			// Minecraft also acts on letting go outside of the menu, so both stop here
 			ScreenMouseEvents.allowMouseClick(screen).register((same, click) -> !press(client, click.x(), click.y(), click.button()));
 			ScreenMouseEvents.allowMouseRelease(screen).register((same, click) -> {
@@ -125,7 +124,7 @@ final class Panel {
 	}
 
 	/** The id of a menu's item by its name, else the one it carries. Books and shards don't carry their own. Null if the bazaar doesn't have it. */
-	private static String shown(ItemStack stack, Data.Snapshot live) {
+	static String shown(ItemStack stack, Data.Snapshot live) {
 		String id = live.idByName().get(Data.bare(stack.getHoverName().getString()));
 		if (id != null) return id;
 		var data = stack.get(DataComponents.CUSTOM_DATA);
@@ -137,7 +136,8 @@ final class Panel {
 		return menu.getItem(slot).isEmpty() ? "" : Data.bare(menu.getItem(slot).getHoverName().getString());
 	}
 
-	private static void draw(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
+	/** Skin calls this with the menu's background, so the tooltips of the menu stay on top. */
+	static void draw(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
 		if (FlipsideClient.setting("panel").equalsIgnoreCase("false")) return;
 		String title = screen.getTitle().getString().replaceAll("§.", "").strip();
 		if (!STEPS.contains(title) && !title.contains("➜") && title.length() < 30) return; // a long name can push the arrow out of the title

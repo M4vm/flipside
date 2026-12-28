@@ -522,7 +522,11 @@ public class Terminal extends Screen {
 		row = option(g, x2, row, w, "Price range", "Where the price will probably be, for the next hour or day", !shown ? "Off" : span == Forecast.Span.HOUR ? "1 hour" : "24 hours", false,
 				() -> FlipsideClient.setForecast(!shown || span == Forecast.Span.HOUR, !shown ? Forecast.Span.HOUR : Forecast.Span.DAY, style));
 		off = !shown;
-		option(g, x2, row, w, "Look of the range", shown ? "How that range is drawn" : "The price range is off", style.label, false, () -> FlipsideClient.setForecast(true, span, style.next()));
+		row = option(g, x2, row, w, "Look of the range", shown ? "How that range is drawn" : "The price range is off", style.label, false, () -> FlipsideClient.setForecast(true, span, style.next()));
+		off = false;
+		row = heading(g, x2, row + 10, w, "Bazaar menu");
+		MenuLook menu = MenuLook.of(FlipsideClient.setting("bazaarLook"));
+		option(g, x2, row, w, "Look of the menu", menu.about + ". The buttons stay where they are", menu.label, false, () -> FlipsideClient.set("bazaarLook", menu.next().key()));
 	}
 
 	private void resetSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {
@@ -1382,7 +1386,7 @@ public class Terminal extends Screen {
 	}
 
 	/** A third of the way from one colour to another. */
-	private static int mix(int from, int to) {
+	static int mix(int from, int to) {
 		int out = 0xFF;
 		for (int shift = 16; shift >= 0; shift -= 8) {
 			int part = from >> shift & 0xFF;

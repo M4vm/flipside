@@ -16,14 +16,14 @@ final class Shelf {
 	private static final int GAP = 6, PAD = 5, SLOT = 18, STEP = 20;
 
 	private static List<String> shown = List.of(); // ids, top to bottom, then the next column
-	private static int px, py, pw, ph, rows;
+	private static int px, py, pw, ph, rows, cardY;
 	private static long drawnAt;
 	private static boolean pressed; // a click hasn't been let go of yet
 
 	static void register() {
 		ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
 			if (!(screen instanceof ContainerScreen chest)) return;
-			ScreenEvents.afterExtract(screen).register((same, g, mouseX, mouseY, delta) -> draw(client, chest, g, mouseX, mouseY));
+			ScreenEvents.afterExtract(screen).register((same, g, mouseX, mouseY, delta) -> overlay(client, chest, g, mouseX, mouseY));
 			// Minecraft also acts on letting go outside of the menu, so both stop here
 			ScreenMouseEvents.allowMouseClick(screen).register((same, click) -> !press(click.x(), click.y(), click.button()));
 			ScreenMouseEvents.allowMouseRelease(screen).register((same, click) -> {
@@ -61,10 +61,18 @@ final class Shelf {
 		return i < shown.size() ? shown.get(i) : null;
 	}
 
-	private static void draw(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
+	/** The card comes last: in a small window it lies on the menu. */
+	private static void overlay(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
+		Data.Snapshot live = Data.live();
+		String over = visible() ? at(mouseX, mouseY) : null;
+		if (over != null && live != null && live.prices().containsKey(over)) card(g, client.font, over, live, cardY, screen.width, screen.height);
+	}
+
+	/** Skin calls this with the menu's background, so the tooltips of the menu stay on top. */
+	static void draw(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
 		Data.Snapshot live = Data.live();
 		if (live == null || FlipsideClient.setting("favoritesPanel").equalsIgnoreCase("false")) return;
-		if (!Data.bazaar(screen.getTitle().getString().replaceAll("§.", "").strip())) return;
+		if (!Skin.browses(screen)) return;
 		List<String> all = FlipsideClient.favorites().stream().filter(live.prices()::containsKey).sorted(Comparator.comparing(Flips::shownName)).toList();
 		if (all.isEmpty()) return;
 
@@ -81,7 +89,7 @@ final class Shelf {
 
 		Terminal.box(g, px, py, pw, ph, Terminal.BG, Terminal.QUIET);
 		String over = at(mouseX, mouseY);
-		int cardY = py;
+		cardY = py;
 		for (int i = 0; i < shown.size(); i++) {
 			String id = shown.get(i);
 			int x = px + PAD + i / rows * STEP, y = py + PAD + i % rows * STEP;
@@ -89,7 +97,6 @@ final class Shelf {
 			Terminal.slot(g, x, y, SLOT, Panel.ICONS.of(id), id.equals(Panel.item()) ? FlipsideClient.accent() : here ? Terminal.DIM : 0);
 			if (here) cardY = y;
 		}
-		if (over != null) card(g, client.font, over, live, cardY, screen.width, screen.height);
 	}
 
 	/** Name and prices of the favorite under the mouse. */

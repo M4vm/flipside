@@ -896,6 +896,7 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("firstTab", "flips");
 		p.setProperty("panel", "true");
 		p.setProperty("favoritesPanel", "true");
+		p.setProperty("bazaarLook", "terminal");
 		return p;
 	}
 
