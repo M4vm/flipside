@@ -6,27 +6,29 @@ public class FlipTest {
 	static void near(double got, double want, String what) { check(Math.abs(got - want) <= 1e-6 * Math.max(1, Math.abs(want)), what + ": got " + got + ", want " + want); }
 	static JsonArray levels(double... prices) {
 		var out = new JsonArray();
-		for (double p : prices) { var o = new JsonObject(); o.addProperty("pricePerUnit", p); out.add(o); }
+		for (double p : prices) { var o = new JsonObject(); o.addProperty("pricePerUnit", p); o.addProperty("amount", 1); out.add(o); }
 		return out;
 	}
-	static JsonObject product(JsonArray bids, JsonArray asks, double weekly) {
+	static Market.Price product(JsonArray bids, JsonArray asks, double weekly) {
 		var q = new JsonObject(); q.addProperty("sellMovingWeek", weekly); q.addProperty("buyMovingWeek", weekly);
 		var p = new JsonObject(); p.add("sell_summary", bids); p.add("buy_summary", asks); p.add("quick_status", q);
-		return p;
+		var all = new JsonObject(); all.add("X", p); var d = new JsonObject(); d.add("products", all);
+		return Data.parse(d, false).prices().get("X");
 	}
-	static JsonArray history(int n) {
+	static java.util.List<Data.Point> history(int n) {
 		var h = new JsonArray();
 		for (int i = 0; i < n; i++) { var o = new JsonObject(); o.addProperty("timestamp", String.format("%03d", i)); o.addProperty("buy", 1050 + (i % 5) * 5); o.addProperty("sell", 1000); h.add(o); }
-		return h;
+		return Data.points(h);
 	}
 	static Flips.Flip withAsk(double ask) { return new Flips.Flip("x", ask, 1000.1, 1059.9, 46.55, 5000, 5000, 6, 0); }
 
 	public static void main(String[] a) throws Exception {
 		var s = new Flips.Settings(5_000_000, 14, 0.0125, 0.25, 6, 100, 1, 3, 8);
-		var d = JsonParser.parseString(new String(FlipTest.class.getResourceAsStream("/fixture.json").readAllBytes())).getAsJsonObject().getAsJsonObject("products");
+		var d = JsonParser.parseString(new String(FlipTest.class.getResourceAsStream("/fixture.json").readAllBytes())).getAsJsonObject();
+		var live = Data.parse(d, false).prices();
 
 		// bid 1000, ask 1060; 10,000/h fill the buy order and 5,000/h the sell offer, we get a quarter of each
-		var f = Flips.analyse("EXAMPLE", d.getAsJsonObject("EXAMPLE"), s);
+		var f = Flips.analyse("EXAMPLE", live.get("EXAMPLE"), s);
 		check(f != null, "EXAMPLE is a flip");
 		near(f.buyAt(), 1000.1, "buy at");
 		near(f.sellAt(), 1059.9, "sell at");
@@ -34,8 +36,9 @@ public class FlipTest {
 		check(f.qty() == 4999, "5M per slot buys 4999, got " + f.qty());
 		near(f.hours(), 5.9988, "hours = 4999 * (1/2500 + 1/1250)");
 		near(f.score(), 46.55125 * 4999 / 6.4988, "profit per hour, with half an hour of handling");
-		for (String id : new String[] {"NO_MARGIN", "THIN", "EMPTY"})
-			check(Flips.analyse(id, d.getAsJsonObject(id), s) == null, id + " is rejected");
+		for (String id : new String[] {"NO_MARGIN", "THIN"})
+			check(Flips.analyse(id, live.get(id), s) == null, id + " is rejected");
+		check(live.size() == 3 && !live.containsKey("EMPTY"), "nothing on sale, no price");
 
 		// best buy order is the highest, best sell offer the lowest, whatever the order in the list
 		var cap = Flips.analyse("CAP", product(levels(9, 10, 8), levels(25, 20, 30), 1e9), s);

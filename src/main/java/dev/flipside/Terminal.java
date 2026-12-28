@@ -261,7 +261,7 @@ public class Terminal extends Screen {
 			starButton(g, f.id(), textX, y + pad);
 		}
 		if (entries.isEmpty()) {
-			String status = FlipsideClient.scanning() ? "Scanning, about 40 s"
+			String status = FlipsideClient.scanning() ? "Scanning, up to 40 s"
 					: FlipsideClient.scanError() != null ? "Scan failed" : FlipsideClient.filtered() ? "Nothing fits your filters" : "Nothing good for " + compact(FlipsideClient.planning().coins()) + " coins";
 			text(g, status, PAD, first + 8, DIM);
 			if (FlipsideClient.scanError() != null) text(g, fit(FlipsideClient.scanError(), LEFT - 17), PAD, first + 20, DOWN);
@@ -522,25 +522,29 @@ public class Terminal extends Screen {
 		hint = done;
 		int row = heading(g, x, y, w, "Settings");
 		row = paragraph(g, "Sets everything in these tabs back to how it was at the start. Your favorites, hidden items and bazaar tax stay.", x, row + 5, w);
-		confirm(g, x, row + 5, "Reset settings", () -> {
+		confirm(g, x, row + 5, "Reset settings", "Yes, reset", () -> {
 			FlipsideClient.resetSettings();
 			done = "All settings are back to how they were at the start";
 		});
+		int below = row + 34;
 		row = heading(g, x2, y, w, "Profit history");
 		row = paragraph(g, "Starts your profit at zero and empties the list of flips. Items you haven't sold yet and your fill speeds stay. "
 				+ "The old history is kept as a copy in the config folder.", x2, row + 5, w);
-		confirm(g, x2, row + 5, "Reset profit", () -> done = FlipsideClient.resetProfit() ? "Your profit starts at zero again" : "Could not make a copy, so nothing was reset");
+		confirm(g, x2, row + 5, "Reset profit", "Yes, reset", () -> done = FlipsideClient.resetProfit() ? "Your profit starts at zero again" : "Could not make a copy, so nothing was reset");
+		row = heading(g, x, below, w, String.format(Locale.US, "Saved market data, %.1f MB", Cache.size() / 1e6));
+		row = paragraph(g, "Price history and the item list, so the terminal loads faster. Old files are deleted automatically.", x, row + 5, w);
+		confirm(g, x, row + 5, "Delete cache", "Yes, delete", () -> FlipsideClient.clearCache(all ->
+				done = all ? "The saved market data is deleted. The next scan takes about 40 s" : "Some files could not be deleted"));
 	}
 
 	/** Asks before it does anything. The first click never lands on the button that does it. */
-	private void confirm(GuiGraphicsExtractor g, int x, int y, String label, Runnable action) {
+	private void confirm(GuiGraphicsExtractor g, int x, int y, String label, String yes, Runnable action) {
 		boolean open = label.equals(asking);
 		chip(g, x, y, 92, 15, open ? "Cancel" : label, false, () -> {
 			asking = open ? null : label;
 			done = "";
 		});
 		if (!open) return;
-		String yes = "Yes, reset";
 		box(g, x + 98, y, 70, 15, over(x + 98, y, 70, 15) ? 0xFF4A2A2E : CARD, DOWN);
 		label(g, yes, x + 98, y, 70, 15, DOWN);
 		hits.add(new Hit(x + 98, y, 70, 15, () -> {

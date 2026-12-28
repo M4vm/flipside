@@ -6,6 +6,9 @@ public class DataTest {
 	public static void main(String[] a){
 		var s=Data.parse(JsonParser.parseString("{\"products\":{\"X\":{\"sell_summary\":[{\"pricePerUnit\":9,\"amount\":5},{\"pricePerUnit\":10,\"amount\":1}],\"buy_summary\":[{\"pricePerUnit\":13,\"amount\":2},{\"pricePerUnit\":12,\"amount\":3}],\"quick_status\":{\"sellMovingWeek\":168,\"buyMovingWeek\":336}},\"E\":{\"sell_summary\":[],\"buy_summary\":[],\"quick_status\":{}}}}").getAsJsonObject(),false);
 		check(s.prices().get("X").bid()==10&&s.prices().get("X").ask()==12&&s.books().get("X").bids().get(0).amount()==1&&!s.books().containsKey("E"),"book");
+		var many=new StringBuilder(); for(int i=1;i<=30;i++) many.append(i>1?",":"").append("{\"pricePerUnit\":"+i+",\"amount\":1}");
+		var deep=Data.parse(JsonParser.parseString("{\"products\":{\"X\":{\"sell_summary\":["+many+"],\"buy_summary\":["+many+"],\"quick_status\":{\"sellMovingWeek\":1,\"buyMovingWeek\":1}}}}").getAsJsonObject(),false);
+		check(deep.books().get("X").bids().size()==5&&deep.books().get("X").bid()==30&&deep.deep().get("X").bids().size()==30&&deep.deep().get("X").ask()==1,"5 prices to show, all of them for your orders");
 		var p=Data.points(JsonParser.parseString("[{\"timestamp\":\"2026-01-02\",\"buy\":12,\"minBuy\":8,\"maxBuy\":15,\"buyVolume\":4,\"sell\":9},{\"timestamp\":\"2026-01-01\",\"buy\":10},{\"timestamp\":\"2026-01-03\"}]").getAsJsonArray());
 		check(p.size()==2&&p.get(0).price()==10&&p.get(1).high()==15&&p.get(1).low()==8&&p.get(1).bid()==9&&p.get(0).bid()==0,"points");
 		var c=Data.candles(p,1); check(c.size()==1&&c.get(0).open()==10&&c.get(0).close()==12&&c.get(0).high()==15&&c.get(0).low()==8&&c.get(0).bid()==9,"candle");

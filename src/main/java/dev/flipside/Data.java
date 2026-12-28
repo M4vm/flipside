@@ -3,6 +3,7 @@ package dev.flipside;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 /** Cached market data for the terminal. Nothing here blocks the game. No Minecraft code. */
 final class Data {
 	enum Range {
-		HOUR("1H", "hour", 60_000), DAY("1D", "day", 300_000), WEEK("1W", "week", 1_800_000), MONTH("1M", null, 3_600_000);
+		HOUR("1H", "hour", 60_000), DAY("1D", "day", 300_000), WEEK("1W", "week", 3_600_000), MONTH("1M", null, 3_600_000);
 
 		final String label, path;
 		final long ttl;
@@ -58,9 +59,14 @@ final class Data {
 		}
 	}
 
-	record Snapshot(long at, Map<String, Market.Price> prices, Map<String, Book> books, Map<String, String> idByName) {}
+	/** books has the 5 best prices on each side, deep every price Hypixel sends (at most 30). */
+	record Snapshot(long at, Map<String, Market.Price> prices, Map<String, Book> books, Map<String, Book> deep, Map<String, String> idByName) {}
 
-	private record Cached(List<Point> points, long expires) {}
+	private record Cached(List<Point> points, long expires) {
+		boolean fresh() {
+			return System.currentTimeMillis() < expires;
+		}
+	}
 
 	/** The last filled week, only the item that is shown needs one. */
 	private record Filled(List<Point> week, List<Point> day, List<Point> points) {}
@@ -76,6 +82,7 @@ final class Data {
 	private static volatile List<Forecast.Term> terms;
 	private static volatile long termsNext;
 	private static volatile long snapshotTried;
+	private static final long SHARED_MS = 10_000, DAY_MS = 24 * 3_600_000, SAVED_FROM = 3_600_000; // shorter lived history isn't worth a file
 
 	private static ExecutorService worker(String name, LinkedBlockingDeque<Runnable> queue) {
 		ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, queue, task -> {
@@ -94,7 +101,7 @@ final class Data {
 			snapshotTried = now;
 			LIVE_WORKER.execute(() -> {
 				try {
-					snapshot = parse(Flips.get("https://api.hypixel.net/v2/skyblock/bazaar").getAsJsonObject(), true);
+					latest();
 				} catch (IOException | RuntimeException e) {
 					// keep the old one and try again
 				} catch (InterruptedException e) {
@@ -105,23 +112,34 @@ final class Data {
 		return snapshot;
 	}
 
+	/** Blocking. Live prices for everything that needs them, at most 10 s old, so a scan and an open terminal share one download. */
+	static synchronized Snapshot latest() throws IOException, InterruptedException {
+		Snapshot last = snapshot;
+		if (last == null || System.currentTimeMillis() - last.at() > SHARED_MS) {
+			snapshot = last = parse(Flips.get("https://api.hypixel.net/v2/skyblock/bazaar").getAsJsonObject(), true);
+		}
+		return last;
+	}
+
 	static Snapshot parse(JsonObject data, boolean withNames) {
+		long at = System.currentTimeMillis(); // the names may have to be loaded first
 		Map<String, Market.Price> prices = new HashMap<>();
-		Map<String, Book> books = new HashMap<>();
+		Map<String, Book> books = new HashMap<>(), deep = new HashMap<>();
 		Map<String, String> names = new HashMap<>();
 		for (var entry : data.getAsJsonObject("products").entrySet()) {
 			JsonObject product = entry.getValue().getAsJsonObject();
 			// Hypixel's names are reversed: sell_summary = buy orders, buy_summary = sell offers
-			List<Level> bids = levels(product.getAsJsonArray("sell_summary"), Comparator.comparingDouble(Level::price).reversed());
-			List<Level> asks = levels(product.getAsJsonArray("buy_summary"), Comparator.comparingDouble(Level::price));
+			List<Level> bids = sorted(product.getAsJsonArray("sell_summary"), Comparator.comparingDouble(Level::price).reversed());
+			List<Level> asks = sorted(product.getAsJsonArray("buy_summary"), Comparator.comparingDouble(Level::price));
 			if (bids.isEmpty() || asks.isEmpty()) continue;
 			JsonObject q = product.getAsJsonObject("quick_status");
 			prices.put(entry.getKey(), new Market.Price(bids.getFirst().price(), asks.getFirst().price(),
 					q.get("sellMovingWeek").getAsDouble() / 168, q.get("buyMovingWeek").getAsDouble() / 168));
-			books.put(entry.getKey(), new Book(asks, bids));
+			books.put(entry.getKey(), new Book(best(asks), best(bids)));
+			deep.put(entry.getKey(), new Book(asks, bids));
 			if (withNames) names.put(Flips.chatName(entry.getKey()), entry.getKey());
 		}
-		return new Snapshot(System.currentTimeMillis(), prices, books, names);
+		return new Snapshot(at, prices, books, deep, names);
 	}
 
 	/** Ids of the items whose name has every word of the query in it. Names that start with it come first, then shorter ones. */
@@ -136,21 +154,14 @@ final class Data {
 				.map(idByName::get).toList();
 	}
 
-	/** Every price Hypixel sends, best first: at most 30 on each side. */
-	static Book book(JsonObject product) {
-		return new Book(sorted(product.getAsJsonArray("buy_summary"), Comparator.comparingDouble(Level::price)),
-				sorted(product.getAsJsonArray("sell_summary"), Comparator.comparingDouble(Level::price).reversed()));
-	}
-
 	/** Where the wanted name is in a menu. An enchantment without its own level there is looked for without the level. */
 	static List<Integer> sameName(List<String> names, String wanted) {
 		String name = names.contains(wanted) ? wanted : wanted.replaceFirst(" [IVX]+$", "");
 		return java.util.stream.IntStream.range(0, names.size()).filter(i -> names.get(i).equals(name)).boxed().toList();
 	}
 
-	private static List<Level> levels(JsonArray orders, Comparator<Level> bestFirst) {
-		List<Level> out = sorted(orders, bestFirst);
-		return out.size() > 5 ? List.copyOf(out.subList(0, 5)) : out;
+	private static List<Level> best(List<Level> sorted) {
+		return sorted.size() > 5 ? List.copyOf(sorted.subList(0, 5)) : sorted;
 	}
 
 	private static List<Level> sorted(JsonArray orders, Comparator<Level> bestFirst) {
@@ -215,7 +226,7 @@ final class Data {
 		String key = id + "|years";
 		Cached cached = HISTORY.get(key);
 		if ((cached == null || cached.expires() < System.currentTimeMillis()) && PENDING.add(key)) {
-			QUEUE.addFirst(() -> load(id, "?start=" + Instant.now().minusSeconds(730L * 86_400) + "&end=" + Instant.now(), 6 * 3_600_000, key));
+			QUEUE.addFirst(() -> load(id, "?start=" + Instant.now().minusSeconds(730L * 86_400) + "&end=" + Instant.now(), DAY_MS, key));
 		}
 		return cached == null ? null : cached.points();
 	}
@@ -225,9 +236,7 @@ final class Data {
 		if (System.currentTimeMillis() > termsNext && PENDING.add("terms")) {
 			QUEUE.addFirst(() -> {
 				try {
-					Instant now = Instant.now();
-					terms = Market.terms(Flips.get("https://sky.coflnet.com/api/mayor?from=" + now.minusSeconds(730L * 86_400) + "&to=" + now).getAsJsonArray());
-					termsNext = System.currentTimeMillis() + 6 * 3_600_000;
+					loadTerms();
 				} catch (IOException | RuntimeException e) {
 					termsNext = System.currentTimeMillis() + 300_000;
 				} catch (InterruptedException e) {
@@ -240,15 +249,39 @@ final class Data {
 		return terms;
 	}
 
-	/** Keeps history that was downloaded elsewhere, so it isn't requested twice. */
-	static void remember(String id, Range range, JsonArray history) {
-		HISTORY.put(id + "|" + range, new Cached(points(history), System.currentTimeMillis() + range.ttl));
+	private static void loadTerms() throws IOException, InterruptedException {
+		long now = System.currentTimeMillis();
+		Cache.Entry saved = Cache.read("mayors");
+		if (saved == null || !saved.fresh(now)) {
+			Instant end = Instant.ofEpochMilli(now);
+			String body = Flips.fetch("https://sky.coflnet.com/api/mayor?from=" + end.minusSeconds(730L * 86_400) + "&to=" + end, "").body();
+			saved = new Cache.Entry(body, now, termsGood(Market.terms(JsonParser.parseString(body).getAsJsonArray()), now), "");
+			Cache.write("mayors", saved);
+		}
+		terms = Market.terms(JsonParser.parseString(saved.body()).getAsJsonArray());
+		termsNext = saved.expires();
+	}
+
+	/** Until when these terms are complete: the end of the current one. If that is still missing, it is looked for again in 6 h. */
+	static long termsGood(List<Forecast.Term> terms, long now) {
+		long end = (terms.stream().mapToLong(Forecast.Term::start).max().orElse(0) + Market.YEAR) * 1000;
+		return end > now ? end : now + 6 * 3_600_000;
+	}
+
+	/** Blocking. The 1W history for a scan: from memory or the disk if it is less than an hour old, else downloaded. */
+	static List<Point> weekNow(String id) throws IOException, InterruptedException {
+		String key = id + "|" + Range.WEEK;
+		Cached cached = HISTORY.get(key);
+		if (cached == null || !cached.fresh() || cached.points().isEmpty()) { // empty may be a failed download
+			cached = obtain(id, "/" + Range.WEEK.path, Range.WEEK.ttl, key);
+			HISTORY.put(key, cached);
+		}
+		return cached.points();
 	}
 
 	private static void load(String id, String part, long ttl, String key) {
 		try {
-			String url = "https://sky.coflnet.com/api/bazaar/" + URLEncoder.encode(id, StandardCharsets.UTF_8) + "/history" + part;
-			HISTORY.put(key, new Cached(points(Flips.get(url).getAsJsonArray()), System.currentTimeMillis() + ttl));
+			HISTORY.put(key, obtain(id, part, ttl, key));
 		} catch (IOException | RuntimeException e) {
 			HISTORY.put(key, new Cached(List.of(), System.currentTimeMillis() + 60_000));
 		} catch (InterruptedException e) {
@@ -256,6 +289,34 @@ final class Data {
 		} finally {
 			PENDING.remove(key);
 		}
+	}
+
+	/** Blocking. History from the disk if it is still good, else downloaded and saved. */
+	private static Cached obtain(String id, String part, long ttl, String key) throws IOException, InterruptedException {
+		boolean keep = ttl >= SAVED_FROM;
+		Cache.Entry saved = keep ? Cache.read(key) : null;
+		if (saved != null && saved.fresh(System.currentTimeMillis())) return new Cached(points(JsonParser.parseString(saved.body()).getAsJsonArray()), saved.expires());
+		String body = Flips.fetch("https://sky.coflnet.com/api/bazaar/" + URLEncoder.encode(id, StandardCharsets.UTF_8) + "/history" + part, "").body();
+		List<Point> points = points(JsonParser.parseString(body).getAsJsonArray());
+		long now = System.currentTimeMillis();
+		if (keep && !points.isEmpty()) Cache.write(key, new Cache.Entry(body, now, now + ttl, ""));
+		return new Cached(points, now + ttl);
+	}
+
+	/** Forgets what is out of date, in memory and on disk. What is on the screen gets renewed all the time, so it is never that old. */
+	static void clean() {
+		long now = System.currentTimeMillis();
+		HISTORY.values().removeIf(c -> c.expires() + 600_000 < now);
+		Cache.clean(now);
+	}
+
+	/** Deletes all saved market data, so everything is downloaded again when it is needed. False if a file couldn't be deleted. */
+	static boolean clear() {
+		boolean all = Cache.clear();
+		HISTORY.clear();
+		termsNext = 0;
+		Flips.forgetItems();
+		return all;
 	}
 
 	/** Sorted oldest first. Prices are the lowest sell offer, which is also the instant buy price. */

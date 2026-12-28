@@ -1,13 +1,11 @@
 package dev.flipside;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -28,8 +26,11 @@ public final class Flips {
 	private static final int MAX_ORDER = 71_680;
 	private static final double HANDLING = 0.5; // hours a flip costs on top of waiting, from the ranking replay
 	private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+	private static final long DAY_MS = 24 * 3_600_000;
 	private static volatile Map<String, String> names;
 	private static volatile Map<String, Look> looks = Map.of();
+	private static Map<String, Double> npcPrices = Map.of();
+	private static long itemsUntil; // when to ask for a newer item list
 
 	public record Settings(double coins, int slots, double tax, double share, double maxHours,
 			double minHourly, double risk, double maxZ, int top, Ledger.Speeds speeds) {
@@ -101,22 +102,8 @@ public final class Flips {
 	}
 
 	/** Returns null if the product is not worth flipping with these settings. */
-	static Flip analyse(String id, JsonObject product, Settings s) {
-		// Hypixel's names are reversed: sell_summary = buy orders, buy_summary = sell offers
-		JsonArray bids = product.getAsJsonArray("sell_summary");
-		JsonArray asks = product.getAsJsonArray("buy_summary");
-		if (bids == null || asks == null || bids.isEmpty() || asks.isEmpty()) return null;
-
-		double bid = 0;
-		for (JsonElement o : bids) bid = Math.max(bid, o.getAsJsonObject().get("pricePerUnit").getAsDouble());
-		double ask = Double.MAX_VALUE;
-		for (JsonElement o : asks) ask = Math.min(ask, o.getAsJsonObject().get("pricePerUnit").getAsDouble());
-
-		JsonObject q = product.getAsJsonObject("quick_status");
-		double instantSells = q.get("sellMovingWeek").getAsDouble() / 168; // fills your buy order
-		double instantBuys = q.get("buyMovingWeek").getAsDouble() / 168;   // fills your sell offer
-		if (Math.min(instantSells, instantBuys) < s.minHourly()) return null;
-		return plan(id, new Market.Price(bid, ask, instantSells, instantBuys), s);
+	static Flip analyse(String id, Market.Price p, Settings s) {
+		return Math.min(p.sellsPerHour(), p.buysPerHour()) < s.minHourly() ? null : plan(id, p, s);
 	}
 
 	/** One flip at these prices: how many, how long and what it earns. Null if it earns nothing or not even one is possible. */
@@ -133,16 +120,9 @@ public final class Flips {
 	}
 
 	/** Returns the flip with a risk-adjusted score, or null if the history rejects it. */
-	static Flip checkHistory(Flip f, JsonArray history, Settings s) {
-		List<JsonObject> points = new ArrayList<>();
-		for (JsonElement e : history) {
-			JsonObject h = e.getAsJsonObject();
-			if (positive(h, "buy") && positive(h, "sell")) points.add(h);
-		}
-		if (points.size() < 24) return null;
-		points.sort(Comparator.comparing((JsonObject h) -> h.get("timestamp").getAsString()));
-
-		double[] asks = points.stream().mapToDouble(h -> h.get("buy").getAsDouble()).toArray();
+	static Flip checkHistory(Flip f, List<Data.Point> history, Settings s) {
+		double[] asks = history.stream().filter(p -> p.bid() > 0).mapToDouble(Data.Point::price).toArray();
+		if (asks.length < 24) return null;
 		double median = median(asks);
 		double mad = median(Arrays.stream(asks).map(x -> Math.abs(x - median)).toArray());
 		double z = (f.ask() - median) / Math.max(1.4826 * mad, 0.01 * median);
@@ -159,13 +139,11 @@ public final class Flips {
 		return score > 0 ? f.withScore(score) : null;
 	}
 
-	/** Blocking: call from a background thread. Takes about 40 s because of SkyCofl's rate limit. */
+	/** Blocking: call from a background thread. Takes about 40 s because of SkyCofl's rate limit, less if histories are saved. */
 	public static List<Flip> scan(Settings s, Filter filter) throws IOException, InterruptedException {
-		JsonObject products = get("https://api.hypixel.net/v2/skyblock/bazaar")
-				.getAsJsonObject().getAsJsonObject("products");
 		List<Flip> candidates = new ArrayList<>();
-		for (var entry : products.entrySet()) {
-			Flip f = analyse(entry.getKey(), entry.getValue().getAsJsonObject(), s);
+		for (var entry : Data.latest().prices().entrySet()) {
+			Flip f = analyse(entry.getKey(), entry.getValue(), s);
 			if (f != null && filter.takes(f, s.coins())) candidates.add(f);
 		}
 		candidates.sort(Comparator.comparingDouble(Flip::score).reversed());
@@ -174,12 +152,10 @@ public final class Flips {
 		java.util.Set<String> marked = new java.util.HashSet<>();
 		for (Flip f : candidates.subList(0, Math.min(candidates.size(), s.top() * 3))) {
 			try {
-				String id = URLEncoder.encode(f.id(), StandardCharsets.UTF_8);
-				JsonArray week = get("https://sky.coflnet.com/api/bazaar/" + id + "/history/week").getAsJsonArray();
-				Data.remember(f.id(), Data.Range.WEEK, week);
+				List<Data.Point> week = Data.weekNow(f.id());
 				Flip ok = checkHistory(f, week, s);
 				if (ok == null) continue;
-				Inflation.Check check = Inflation.check(f.ask(), f.buyAt() - 0.1, Data.points(week));
+				Inflation.Check check = Inflation.check(f.ask(), f.buyAt() - 0.1, week);
 				if (check != null && check.collapsed()) continue;
 				checked.add(ok);
 				if (check != null && check.level() != Inflation.Level.NORMAL) marked.add(f.id());
@@ -202,14 +178,11 @@ public final class Flips {
 
 	/** Buy orders and sell offers for each in-game name, for checking your orders. */
 	static Map<String, Data.Book> books(java.util.Collection<String> wanted) throws IOException, InterruptedException {
-		JsonObject products = get("https://api.hypixel.net/v2/skyblock/bazaar")
-				.getAsJsonObject().getAsJsonObject("products");
+		Data.Snapshot live = Data.latest();
 		Map<String, Data.Book> found = new HashMap<>();
-		for (var entry : products.entrySet()) {
-			String name = chatName(entry.getKey());
-			if (!wanted.contains(name)) continue;
-			JsonObject product = entry.getValue().getAsJsonObject();
-			found.put(name, Data.book(product));
+		for (String name : wanted) {
+			String id = live.idByName().get(name);
+			if (id != null) found.put(name, live.deep().get(id));
 		}
 		return found;
 	}
@@ -234,50 +207,63 @@ public final class Flips {
 		return id.startsWith("ENCHANTMENT_") ? Look.BOOK : looks.get(id);
 	}
 
-	/** Live prices for every product. */
-	static Map<String, Market.Price> prices() throws IOException, InterruptedException {
-		JsonObject products = get("https://api.hypixel.net/v2/skyblock/bazaar")
-				.getAsJsonObject().getAsJsonObject("products");
-		Map<String, Market.Price> out = new HashMap<>();
-		for (var entry : products.entrySet()) {
-			JsonObject product = entry.getValue().getAsJsonObject();
-			JsonArray bids = product.getAsJsonArray("sell_summary"), asks = product.getAsJsonArray("buy_summary");
-			if (bids == null || asks == null || bids.isEmpty() || asks.isEmpty()) continue;
-			double bid = 0, ask = Double.MAX_VALUE;
-			for (JsonElement o : bids) bid = Math.max(bid, o.getAsJsonObject().get("pricePerUnit").getAsDouble());
-			for (JsonElement o : asks) ask = Math.min(ask, o.getAsJsonObject().get("pricePerUnit").getAsDouble());
-			JsonObject q = product.getAsJsonObject("quick_status");
-			out.put(entry.getKey(), new Market.Price(bid, ask,
-					q.get("sellMovingWeek").getAsDouble() / 168, q.get("buyMovingWeek").getAsDouble() / 168));
-		}
-		return out;
+	/** What NPCs pay for each item. Blocking. */
+	static synchronized Map<String, Double> npcPrices() throws IOException, InterruptedException {
+		if (System.currentTimeMillis() >= itemsUntil) loadItems();
+		return npcPrices;
 	}
 
-	static Map<String, Double> npcPrices() throws IOException, InterruptedException {
-		Map<String, Double> out = new HashMap<>();
-		for (JsonElement e : get("https://api.hypixel.net/v2/resources/skyblock/items")
-				.getAsJsonObject().getAsJsonArray("items")) {
-			JsonObject item = e.getAsJsonObject();
-			if (item.has("npc_sell_price")) out.put(item.get("id").getAsString(), item.get("npc_sell_price").getAsDouble());
+	static synchronized void forgetItems() {
+		itemsUntil = 0;
+	}
+
+	/** Hypixel's item list, 5 MB: from the disk if it was checked in the last day, else only downloaded if it changed. */
+	private static synchronized void loadItems() throws IOException, InterruptedException {
+		String url = "https://api.hypixel.net/v2/resources/skyblock/items";
+		long now = System.currentTimeMillis();
+		Cache.Entry saved = Cache.read("items");
+		if (saved != null && saved.fresh(now)) {
+			useItems(saved.body());
+			itemsUntil = saved.expires();
+			return;
 		}
-		return out;
+		Reply reply;
+		try {
+			reply = fetch(url, saved == null ? "" : saved.modified());
+		} catch (IOException e) {
+			if (saved == null) throw e;
+			useItems(saved.body()); // an old list is better than none
+			itemsUntil = now + 600_000;
+			return;
+		}
+		String body = reply.changed() ? reply.body() : saved.body();
+		useItems(body);
+		itemsUntil = now + DAY_MS;
+		Cache.write("items", new Cache.Entry(body, now, itemsUntil, reply.changed() ? reply.modified() : saved.modified()));
+	}
+
+	private static void useItems(String body) throws IOException {
+		Map<String, String> loaded = new HashMap<>();
+		Map<String, Look> seen = Look.bundled(); // the list goes over it
+		Map<String, Double> npc = new HashMap<>();
+		for (JsonElement e : JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("items")) {
+			JsonObject item = e.getAsJsonObject();
+			String id = item.get("id").getAsString();
+			loaded.put(id, plainName(item.get("name").getAsString()));
+			Look look = Look.of(item);
+			if (look != null) seen.put(id, look);
+			if (item.has("npc_sell_price")) npc.put(id, item.get("npc_sell_price").getAsDouble());
+		}
+		looks = seen;
+		npcPrices = npc;
+		names = loaded;
 	}
 
 	/** In-game name to show and search for. */
 	public static synchronized String name(String id) {
 		if (names == null) {
 			try {
-				Map<String, String> loaded = new HashMap<>();
-				Map<String, Look> seen = Look.bundled(); // the list goes over it
-				for (JsonElement e : get("https://api.hypixel.net/v2/resources/skyblock/items")
-						.getAsJsonObject().getAsJsonArray("items")) {
-					JsonObject item = e.getAsJsonObject();
-					loaded.put(item.get("id").getAsString(), plainName(item.get("name").getAsString()));
-					Look look = Look.of(item);
-					if (look != null) seen.put(item.get("id").getAsString(), look);
-				}
-				looks = seen;
-				names = loaded;
+				loadItems();
 			} catch (IOException | RuntimeException e) {
 				return guessName(id);
 			} catch (InterruptedException e) {
@@ -326,12 +312,28 @@ public final class Flips {
 		lastCofl = System.currentTimeMillis();
 	}
 
+	/** changed is false if the server says that nothing changed since the date that was sent, there is no body then. */
+	record Reply(String body, String modified, boolean changed) {}
+
 	static JsonElement get(String url) throws IOException, InterruptedException {
+		return JsonParser.parseString(fetch(url, "").body());
+	}
+
+	/** since is the date of a saved reply, or empty. Java doesn't ask for compressed replies by itself: the bazaar is 0.5 MB with and 3.7 MB without. */
+	static Reply fetch(String url, String since) throws IOException, InterruptedException {
 		if (url.startsWith("https://sky.coflnet.com/")) throttle();
-		HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-				.header("User-Agent", "flipside/0.4").timeout(Duration.ofSeconds(20)).build();
-		HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-		if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode() + " from " + request.uri().getHost());
-		return JsonParser.parseString(response.body());
+		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))
+				.header("User-Agent", "flipside/0.4").header("Accept-Encoding", "gzip").timeout(Duration.ofSeconds(20));
+		if (!since.isEmpty()) request.header("If-Modified-Since", since);
+		HttpResponse<byte[]> response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+		if (response.statusCode() == 304 && !since.isEmpty()) return new Reply("", since, false);
+		if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode() + " from " + response.uri().getHost());
+		byte[] body = response.body();
+		if (response.headers().firstValue("Content-Encoding").orElse("").equalsIgnoreCase("gzip")) {
+			try (var in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(body))) {
+				body = in.readAllBytes();
+			}
+		}
+		return new Reply(new String(body, StandardCharsets.UTF_8), response.headers().firstValue("Last-Modified").orElse(""), true);
 	}
 }

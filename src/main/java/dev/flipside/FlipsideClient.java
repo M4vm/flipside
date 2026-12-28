@@ -98,6 +98,7 @@ public class FlipsideClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		Orders.adoptOldFiles(FabricLoader.getInstance().getConfigDir());
+		Cache.open(FabricLoader.getInstance().getGameDir().resolve("flipside-cache"));
 		try {
 			ORDERS.load(stateFile());
 		} catch (IOException | RuntimeException e) {
@@ -209,6 +210,7 @@ public class FlipsideClient implements ClientModInitializer {
 		});
 		apply();
 		timer.scheduleWithFixedDelay(FlipsideClient::checkOrders, 10, 30, TimeUnit.SECONDS);
+		timer.scheduleWithFixedDelay(FlipsideClient::cleanCache, 0, 30, TimeUnit.MINUTES);
 	}
 
 	/** Takes over everything from the config. */
@@ -443,6 +445,22 @@ public class FlipsideClient implements ClientModInitializer {
 		worker.start();
 	}
 
+	private static void cleanCache() {
+		try {
+			Data.clean();
+		} catch (RuntimeException e) {
+			System.err.println("[Flipside] could not clean up the market data: " + e); // an escaped exception would stop the timer
+		}
+	}
+
+	/** Deletes the saved market data in the background, then says on the game's thread if that worked. */
+	static void clearCache(java.util.function.Consumer<Boolean> then) {
+		background("flipside-clear", () -> {
+			boolean all = Data.clear();
+			Minecraft.getInstance().execute(() -> then.accept(all));
+		});
+	}
+
 	static List<Entry> entries(Kind kind) {
 		Scan last = SCANS.get(kind);
 		return last == null ? List.of() : HIDDEN.isEmpty() ? last.entries() : last.entries().stream().filter(e -> !HIDDEN.contains(e.flip().id())).toList();
@@ -655,12 +673,12 @@ public class FlipsideClient implements ClientModInitializer {
 				if (kind == Kind.FLIP) {
 					for (Flips.Flip f : Flips.scan(s, wanted)) found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
 				} else if (kind == Kind.NPC) {
-					for (Flips.Flip f : fitting(Market.npcFlips(Flips.prices(), Flips.npcPrices(), s.withTop(Integer.MAX_VALUE)), wanted, s)) {
+					for (Flips.Flip f : fitting(Market.npcFlips(Data.latest().prices(), Flips.npcPrices(), s.withTop(Integer.MAX_VALUE)), wanted, s)) {
 						found.add(new Entry(f, Flips.name(f.id()), kind, List.of(), 1));
 					}
 				} else {
 					List<Market.Recipe> recipes = Market.recipes();
-					Map<String, Market.Price> prices = Flips.prices();
+					Map<String, Market.Price> prices = Data.latest().prices();
 					for (Flips.Flip f : fitting(Market.craftFlips(prices, recipes, s.withTop(Integer.MAX_VALUE)), wanted, s)) {
 						// the recipe that gave this unit cost
 						Market.Recipe recipe = recipes.stream()
@@ -731,7 +749,7 @@ public class FlipsideClient implements ClientModInitializer {
 						leader.name(), leader.share() * 100, String.join(", ", leader.perks())));
 				Map<String, String> ids = new java.util.LinkedHashMap<>();
 				if (!names.isEmpty()) {
-					for (String id : Flips.prices().keySet()) {
+					for (String id : Data.latest().prices().keySet()) {
 						String name = Flips.chatName(id);
 						if (names.contains(name)) ids.put(id, name);
 					}

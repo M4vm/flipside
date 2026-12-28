@@ -143,6 +143,8 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 
 Your orders are saved in `config/flipside-state.json` and your profits in `config/flipside-profit.json`.
 
+Price history and the item list are kept in the `flipside-cache` folder next to `config`, so the terminal loads faster. Old files are deleted automatically. *Settings > Reset > Delete cache* deletes all of them.
+
 ## Good to know
 
 - This is an early release. The parts that read chat and the orders menu were mostly tested with recorded and made-up messages, so please [report](https://github.com/M4vm/flipside/issues) anything that looks wrong.
