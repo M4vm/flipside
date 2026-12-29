@@ -357,6 +357,45 @@ final class Orders {
 		return new Quote(ownBuy || !room ? bid : Math.round(bid * 10 + 1) / 10.0, ownSell || !room ? ask : Math.round(ask * 10 - 1) / 10.0, ownBuy, ownSell);
 	}
 
+	/**
+	 * Items you bought and still have. listed of them are in open sell offers, sold were bought from those but not claimed yet.
+	 * each is the price of a new sell offer and value what all of them bring after tax, both NaN if nobody knows a price.
+	 */
+	record Stock(String name, int qty, double paid, long from, int listed, int sold, double each, double value) {
+		double profit() {
+			return value - paid;
+		}
+
+		/** What you paid for the part that is in no sell offer. */
+		double idle() {
+			return paid * (qty - listed - sold) / qty;
+		}
+	}
+
+	/** Your unsold items, the ones with the most coins in them first. books gives the order book for an item's name, or null. */
+	List<Stock> stock(java.util.function.Function<String, Data.Book> books, double tax) {
+		List<Stock> out = new ArrayList<>();
+		for (Ledger.Held h : ledger.held()) {
+			int listed = 0, sold = 0;
+			double earned = 0;
+			for (Order o : open) {
+				if (o.buy || !o.name.equals(h.name())) continue;
+				// more than you bought here can be on sale, only what was bought counts
+				int gone = Math.min(h.qty() - listed - sold, Math.max(0, (o.filled ? o.qty : o.traded) - o.claimed));
+				sold += gone;
+				earned += gone * o.price;
+				if (!o.filled && !o.expired) listed += Math.min(h.qty() - listed - sold, Math.max(0, o.qty - Math.max(o.traded, o.claimed)));
+			}
+			Data.Book book = books.apply(h.name());
+			int left = h.qty() - sold;
+			double each = book == null || book.asks().isEmpty() ? Double.NaN : quote(h.name(), book).sell();
+			double value = (earned + (left == 0 ? 0 : left * each)) * (1 - tax);
+			out.add(new Stock(h.name(), h.qty(), h.paid(), h.from(), listed, sold, each, value));
+		}
+		out.sort(Comparator.comparingDouble(Stock::paid).reversed().thenComparing(Stock::name));
+		return out;
+	}
+
 	/** True if the best price is one order, and that is yours. */
 	private boolean own(String name, boolean buy, List<Data.Level> levels) {
 		if (levels.isEmpty() || levels.getFirst().orders() != 1) return false;

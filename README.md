@@ -44,6 +44,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Tells you with a sound when you are outbid, how many items are ahead of you and how long they need
 - Shows your orders on screen while you play
 - Tracks your real profit after tax, per day and per item
+- Lists what you bought and still have: what you paid, what it is worth now, and what is not on sale yet
 - Learns how fast your own orders fill and uses that for its estimates
 
 **Make it yours**
@@ -95,6 +96,7 @@ Press **E** or **Esc** to close the terminal.
 | `/flips npc`, `/flips craft` | Opens the NPC or craft tab |
 | `/flips item <name>` | Opens the terminal with that item |
 | `/flips profit` | Shows what your flips really earned |
+| `/flips stock` | Shows what you bought and haven't sold yet |
 | `/flips orders` | Lists your watched orders, used slots and the daily limit |
 | `/flips manage` | Opens your bazaar orders |
 | `/flips mayor` | Shows the leading candidate and how prices moved in their past terms, during an election |

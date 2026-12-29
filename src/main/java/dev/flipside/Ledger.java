@@ -184,6 +184,19 @@ final class Ledger {
 		return qty == 0 ? 0 : coins / qty;
 	}
 
+	/** Items of one name that you haven't sold yet. paid is for all of them, from is when the oldest were ordered. */
+	record Held(String name, int qty, double paid, long from) {}
+
+	/** Everything you bought on the bazaar and haven't sold there yet, one entry per name. */
+	List<Held> held() {
+		Map<String, Held> byName = new HashMap<>();
+		for (Lot l : state.lots) {
+			byName.merge(l.name, new Held(l.name, l.qty, l.qty * l.each, l.at),
+					(a, b) -> new Held(a.name(), a.qty() + b.qty(), a.paid() + b.paid(), Math.min(a.from(), b.from())));
+		}
+		return new ArrayList<>(byName.values());
+	}
+
 	/** What you paid for bazaar items that you haven't sold there yet. */
 	double unsold() {
 		return state.lots.stream().mapToDouble(l -> l.qty * l.each).sum();

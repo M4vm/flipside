@@ -58,7 +58,11 @@ public class Terminal extends Screen {
 	static boolean favorites; // the list shows your favorites
 	private static final String[] STAR = {"...#...", "...#...", "#######", ".#####.", "..###..", ".##.##.", ".#...#."};
 	private String asked, cookieNote; // what to do by hand if the last command fails, set once it failed for lack of a Booster Cookie
-	private boolean profit; // the profit page is open in place of the graph
+	/** What is open in the middle. */
+	enum Page { GRAPH, PROFIT, STOCK }
+
+	private Page page;
+	private int stockScroll;
 	private boolean settings; // the settings are open in place of the graph and the order book
 	private String hint; // what the setting under the mouse does
 	private int hiddenScroll, settingsTab;
@@ -81,19 +85,19 @@ public class Terminal extends Screen {
 	private static final double[] SLOTS = {14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
 
 	public Terminal(FlipsideClient.Kind kind) {
-		this(kind, false);
+		this(kind, Page.GRAPH);
 	}
 
 	/** Opens with this item. */
 	Terminal(String id) {
-		this(FlipsideClient.Kind.FLIP, false);
+		this(FlipsideClient.Kind.FLIP, Page.GRAPH);
 		selected = id;
 	}
 
-	Terminal(FlipsideClient.Kind kind, boolean profit) {
+	Terminal(FlipsideClient.Kind kind, Page page) {
 		super(Component.literal("Flipside"));
 		this.kind = kind;
-		this.profit = profit;
+		this.page = page;
 	}
 
 	@Override
@@ -155,8 +159,11 @@ public class Terminal extends Screen {
 		if (settings) {
 			settingsPage(g);
 		} else {
-			if (profit) profitPage(g, live);
-			else center(g, live);
+			switch (page) {
+				case PROFIT -> profitPage(g, live);
+				case STOCK -> stockPage(g, live);
+				case GRAPH -> center(g, live);
+			}
 			side(g, entries, live);
 		}
 		bottomBar(g, live);
@@ -172,15 +179,14 @@ public class Terminal extends Screen {
 		int gearX = vw - PAD - 17;
 		icon(g, gearX, 7, 17, 17, GEAR, settings ? TEXT : 0, settings, () -> {
 			settings = !settings;
-			profit = false;
+			page = Page.GRAPH;
 			if (settings) FlipsideClient.settingsOpened();
 		});
 		// everything on one line with the buttons, from the right
 		int right = gearX - 6 - 48, y = 12;
-		chip(g, right, 7, 48, 17, "Profit", profit, () -> {
-			profit = !profit;
-			settings = false;
-		});
+		pageButton(g, right, "Profit", Page.PROFIT);
+		right -= 51;
+		pageButton(g, right, "Stock", Page.STOCK);
 		right -= 16;
 		String limit = String.format(Locale.US, "%.1fB of 15B", FlipsideClient.orders().used() / 1e9);
 		textRight(g, limit, right, y, TEXT);
@@ -191,9 +197,18 @@ public class Terminal extends Screen {
 		textRight(g, "Purse", right - this.font.width(FlipsideClient.purse()) - 6, y, DIM);
 	}
 
+	/** Opens a page, or goes back to the graph if it is open. */
+	private void pageButton(GuiGraphicsExtractor g, int x, String label, Page to) {
+		chip(g, x, 7, 48, 17, label, page == to, () -> {
+			page = page == to ? Page.GRAPH : to;
+			settings = false;
+		});
+	}
+
 	private void select(String id) {
 		selected = id;
-		profit = settings = false;
+		page = Page.GRAPH;
+		settings = false;
 	}
 
 	private void scanner(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live) {
@@ -650,17 +665,9 @@ public class Terminal extends Screen {
 		double[] days = ledger.days(14, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
 		double week = 0;
 		for (int i = 7; i < 14; i++) week += days[i];
-		String[] labels = {"Profit today", "Last 7 days", "All time"};
-		double[] sums = {days[13], week, ledger.total()};
-		for (int i = 0; i < 3; i++) {
-			int cx = x + i * w / 3;
-			text(g, labels[i], cx, y + 2, DIM);
-			g.pose().pushMatrix();
-			g.pose().translate(cx, y + 14);
-			g.pose().scale(2, 2);
-			text(g, signed(sums[i]), 0, 0, i > 0 || sums[i] == 0 ? TEXT : sums[i] > 0 ? UP : DOWN);
-			g.pose().popMatrix();
-		}
+		large(g, "Profit today", signed(days[13]), x, y, days[13] == 0 ? TEXT : days[13] > 0 ? UP : DOWN);
+		large(g, "Last 7 days", signed(week), x + w / 3, y, TEXT);
+		large(g, "All time", signed(ledger.total()), x + 2 * w / 3, y, TEXT);
 		y += 40;
 
 		int h = 100, plot = y + 20, plotH = h - 34;
@@ -718,6 +725,78 @@ public class Terminal extends Screen {
 			textRight(g, String.format(Locale.US, "%.1f h", item.hours()), x + w - 62, y + 5, TEXT);
 			textRight(g, signed(item.profit()), x + w, y + 5, item.profit() >= 0 ? UP : DOWN);
 			if (id != null) hits.add(new Hit(x, y, w, 18, () -> select(id)));
+		}
+	}
+
+	/** A number twice as large, with its name above. */
+	private void large(GuiGraphicsExtractor g, String name, String value, int x, int y, int color) {
+		text(g, name, x, y + 2, DIM);
+		g.pose().pushMatrix();
+		g.pose().translate(x, y + 14);
+		g.pose().scale(2, 2);
+		text(g, value, 0, 0, color);
+		g.pose().popMatrix();
+	}
+
+	/** What you bought and still have: what it cost, what it would bring now, and whether it is on sale. */
+	private void stockPage(GuiGraphicsExtractor g, Data.Snapshot live) {
+		int x = LEFT + PAD, w = vw - LEFT - RIGHT - 2 * PAD, y = TOP + 8, row = 26;
+		Orders orders = FlipsideClient.orders();
+		if (live != null) orders.follow(live);
+		List<Orders.Stock> stock = orders.stock(name -> {
+			String id = live == null ? null : live.idByName().get(name);
+			return id == null ? null : live.deep().get(id);
+		}, FlipsideClient.tax());
+		double paid = 0, worth = 0, profit = 0, idle = 0;
+		for (Orders.Stock s : stock) {
+			paid += s.paid();
+			idle += s.idle();
+			if (Double.isNaN(s.value())) continue;
+			worth += s.value();
+			profit += s.profit();
+		}
+		large(g, "You paid", compact(paid), x, y, TEXT);
+		large(g, "Worth now", compact(worth), x + w / 3, y, TEXT);
+		large(g, "Profit if sold", signed(profit), x + 2 * w / 3, y, Math.round(profit) == 0 ? TEXT : profit > 0 ? UP : DOWN);
+		y += 44;
+		if (stock.isEmpty()) {
+			text(g, fit("Items you buy on the bazaar show up here until sold", w), x, y, DIM);
+			return;
+		}
+
+		List<String> notes = new ArrayList<>();
+		if (idle > 0) notes.add("Not on sale: " + compact(idle) + ". Items you used yourself count too");
+		notes.add("Worth is what new sell offers bring after tax");
+		int bottom = vh - BOTTOM - PAD - notes.size() * 11;
+		for (int i = 0; i < notes.size(); i++) text(g, fit(notes.get(i), w), x, bottom + 2 + i * 11, DIM);
+
+		int visible = Math.max(1, (bottom - 2 - y - 12) / row), prices = x + w - 58;
+		stockScroll = Math.max(0, Math.min(stockScroll, stock.size() - visible));
+		text(g, stock.size() <= visible ? "Item" : "Item " + (stockScroll + 1) + " to " + (stockScroll + visible) + " of " + stock.size(), x, y, DIM);
+		textRight(g, "Price paid, now", prices, y, DIM);
+		textRight(g, "Profit", x + w, y, DIM);
+		y += 12;
+		for (int i = 0; i < visible && i + stockScroll < stock.size(); i++, y += row) {
+			Orders.Stock s = stock.get(i + stockScroll);
+			String id = live == null ? null : live.idByName().get(s.name());
+			g.fill(x, y, x + w, y + 1, LINE);
+			if (id != null && over(x, y, w, row)) g.fill(x, y + 1, x + w, y + row, CARD);
+			slot(g, x, y + 3, 21, id == null ? ItemStack.EMPTY : icons.of(id), 0);
+			int textX = x + 27, one = y + 5, two = y + 15;
+			text(g, fit(s.name(), prices - 62 - textX), textX, one, TEXT);
+			int out = s.listed() + s.sold();
+			String amount = number(s.qty()) + ", " + age(s.from()) + ", ";
+			String state = s.sold() >= s.qty() ? "sold, claim it" : out <= 0 ? "not on sale" : out >= s.qty() ? "on sale" : number(out) + " on sale";
+			text(g, amount, textX, two, DIM);
+			text(g, state, textX + this.font.width(amount), two, s.sold() >= s.qty() ? TEXT : out <= 0 ? GOLD : DIM);
+			textRight(g, price(s.paid() / s.qty()), prices, one, DIM);
+			textRight(g, Double.isNaN(s.each()) ? "no price" : price(s.each()), prices, two, Double.isNaN(s.each()) ? DIM : TEXT);
+			if (!Double.isNaN(s.value())) {
+				int color = s.profit() >= 0 ? UP : DOWN;
+				textRight(g, signed(s.profit()), x + w, one, color);
+				textRight(g, String.format(Locale.US, "%+.1f%%", s.profit() / s.paid() * 100), x + w, two, color);
+			}
+			if (id != null) hits.add(new Hit(x, y, w, row, () -> select(id)));
 		}
 	}
 
@@ -1540,7 +1619,8 @@ public class Terminal extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
-		if (settings && mx >= LEFT) hiddenScroll -= (int) Math.signum(scrollY);
+		if (page == Page.STOCK && mx >= LEFT) stockScroll -= (int) Math.signum(scrollY);
+		else if (settings && mx >= LEFT) hiddenScroll -= (int) Math.signum(scrollY);
 		else scroll -= (int) Math.signum(scrollY);
 		return true;
 	}

@@ -152,7 +152,12 @@ public class FlipsideClient implements ClientModInitializer {
 						}))
 						.then(ClientCommands.literal("profit").executes(context -> {
 							Minecraft client = Minecraft.getInstance();
-							client.schedule(() -> client.gui.setScreen(new Terminal(Kind.FLIP, true)));
+							client.schedule(() -> client.gui.setScreen(new Terminal(Kind.FLIP, Terminal.Page.PROFIT)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("stock").executes(context -> {
+							Minecraft client = Minecraft.getInstance();
+							client.schedule(() -> client.gui.setScreen(new Terminal(Kind.FLIP, Terminal.Page.STOCK)));
 							return 1;
 						}))
 						.then(ClientCommands.literal("item").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(context -> {

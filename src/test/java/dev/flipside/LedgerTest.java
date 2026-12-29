@@ -40,6 +40,26 @@ public class LedgerTest {
 		near(o.ledger.total(), 50 - 100, "only the 10 with a known cost"); near(o.ledger.unpriced(), 150 + 30, "the rest is kept apart");
 		check(say(new Orders(), "Buy Order Setup! 5x Coal for 50 coins.").onChat("[MVP+] Bob: [Bazaar] Claimed 5x Coal worth 50 coins", TAX) == null, "spoof");
 
+		// the stock page: what you still have, what is on sale, and what it would bring
+		long[] when = {1_000_000}; o = new Orders(); o.clock = () -> when[0];
+		say(o, "Bought 100x Coal for 1,000 coins!"); when[0] += 5000; say(o, "Bought 100x Coal for 1,400 coins!", "Bought 10x Wheat for 5,000 coins!", "Bought 4x Gone for 8 coins!");
+		var asks = java.util.List.of(new Data.Level(20, 500, 3)); var books = java.util.Map.of("Coal", new Data.Book(asks, java.util.List.of(new Data.Level(9, 10, 1))), "Wheat", new Data.Book(java.util.List.of(), java.util.List.of()));
+		var st = o.stock(books::get, TAX); var coal = st.get(1);
+		check(st.size() == 3 && st.getFirst().name().equals("Wheat") && Double.isNaN(st.getFirst().value()), "most coins first, no offers means no price: " + st);
+		check(st.get(2).name().equals("Gone") && Double.isNaN(st.get(2).value()), "not on the bazaar");
+		check(coal.qty() == 200 && coal.from() == 1_000_000 && coal.listed() == 0 && coal.each() == 19.9, "joined, oldest time: " + coal);
+		near(coal.paid(), 2400, "paid"); near(coal.profit(), 200 * 19.9 * (1 - TAX) - 2400, "profit after tax"); near(coal.idle(), 2400, "nothing on sale");
+		say(o, "Sell Offer Setup! 150x Coal for 4,443.75 coins."); coal = o.stock(books::get, TAX).get(1);
+		check(coal.listed() == 150 && coal.sold() == 0, "on sale: " + coal); near(coal.idle(), 600, "the rest isn't");
+		o.open.getFirst().traded = 40; coal = o.stock(books::get, TAX).get(1);
+		check(coal.listed() == 110 && coal.sold() == 40, "partly sold: " + coal); near(coal.value(), (40 * 30 + 160 * 19.9) * (1 - TAX), "sold ones count at their own price");
+		say(o, "Claimed 1,185 coins from selling 40x Coal at 30.0 each!"); coal = o.stock(books::get, TAX).get(1);
+		check(coal.qty() == 160 && coal.listed() == 110 && coal.sold() == 0, "claimed ones are gone: " + coal);
+		say(o, "Your Sell Offer for 150x Coal was filled!"); coal = o.stock(books::get, TAX).get(1);
+		check(coal.listed() == 0 && coal.sold() == 110, "all sold, not claimed: " + coal);
+		o.open.getFirst().filled = false; o.open.getFirst().expired = true; check(o.stock(books::get, TAX).get(1).listed() == 0, "an expired offer doesn't sell");
+		o = say(new Orders(), "Bought 10x Coal for 100 coins!", "Sell Offer Setup! 64x Coal for 1,264 coins."); check(o.stock(books::get, TAX).getFirst().listed() == 10, "never more than you bought");
+
 		// what the mod's own chat lines say
 		long[] t = {1_000_000}; o = new Orders(); o.clock = () -> t[0];
 		say(o, "Buy Order Setup! 910x Soulflow for 49,100,870 coins."); var e = o.event;
