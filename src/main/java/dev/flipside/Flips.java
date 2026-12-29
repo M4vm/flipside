@@ -65,6 +65,11 @@ public final class Flips {
 			return new Settings(c, slots, tax, share, maxHours, minHourly, risk, maxZ, top, speeds);
 		}
 
+		/** How many items a scan looks at closely. Some of them drop out, and a short list should still have the best ones. */
+		int looked() {
+			return Math.max(36, top * 3);
+		}
+
 		Settings withTop(int t) {
 			return new Settings(coins, slots, tax, share, maxHours, minHourly, risk, maxZ, t, speeds);
 		}
@@ -162,7 +167,7 @@ public final class Flips {
 		return score > 0 ? f.withScore(score) : null;
 	}
 
-	/** Blocking: call from a background thread. Takes about 40 s because of SkyCofl's rate limit, less if histories are saved. */
+	/** Blocking: call from a background thread. Takes about 40 s for 12 flips because of SkyCofl's rate limit, less if histories are saved. */
 	public static List<Flip> scan(Settings s, Filter filter) throws IOException, InterruptedException {
 		List<Flip> candidates = new ArrayList<>();
 		for (var entry : Data.latest().prices().entrySet()) {
@@ -177,7 +182,7 @@ public final class Flips {
 	static List<Flip> checked(List<Flip> candidates, Map<String, Market.Price> prices, Settings s) throws InterruptedException {
 		List<Flip> checked = new ArrayList<>();
 		java.util.Set<String> marked = new java.util.HashSet<>();
-		for (Flip f : candidates.subList(0, Math.min(candidates.size(), s.top() * 3))) {
+		for (Flip f : candidates.subList(0, Math.min(candidates.size(), s.looked()))) {
 			try {
 				List<Data.Point> week = Data.weekNow(f.id());
 				Flip ok = checkHistory(f, week, s);

@@ -147,6 +147,7 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 | `risk` | `1.0` | How strongly jumpy prices lower an item's rank |
 | `maxZ` | `3.0` | Leaves out items priced too far above their usual price. Higher allows more |
 | `share` | `0.1` | The share of trades your orders are expected to get, until the mod has learned it |
+| `top` | `12` | How many flips each tab lists, up to 50. More than 12 makes the first scan longer: about 70 s for 20 and 100 s for 30 |
 | `minProfit`, `minPrice`, `maxPrice` | `0` | Only show flips that earn at least this with all your coins, and items in this price range. `0` is no limit |
 | `hidden` | | Items that never show up in the flips |
 | `alertSound`, `alertTone`, `alertVolume` | `true`, `arrow`, `100` | The sound when you are outbid: `arrow`, `bell`, `pling`, `chime` or `orb` |

@@ -55,7 +55,8 @@ public class FlipsideClient implements ClientModInitializer {
 		}
 	}
 
-	private record Scan(List<Entry> entries, long at, double coins) {}
+	/** top is how many flips it looked for. */
+	private record Scan(List<Entry> entries, long at, double coins, int top) {}
 
 	private static final Logger LOG = LoggerFactory.getLogger("Flipside");
 	private static final long FRESH_MS = 120_000;
@@ -78,6 +79,7 @@ public class FlipsideClient implements ClientModInitializer {
 	private static boolean hudShown = true, chatLines = true, itemsKnown;
 	private static int hudX = 4, hudY = 4;
 	private static final Set<String> HIDDEN = new java.util.LinkedHashSet<>(); // item ids that never show up in the flips
+	private static int top = 12; // how many flips the list shows
 	private static double keep, alertFrom = 1; // coins of the purse to leave alone, and items ahead before an outbid alert
 	private static Properties values; // the config as the settings page shows it, null to read it again
 	private static boolean changed; // a setting that decides which flips are found is different since the last scan
@@ -246,6 +248,7 @@ public class FlipsideClient implements ClientModInitializer {
 		ids(config, "hidden", HIDDEN);
 		keep = Math.max(0, number(config, "keep", 0));
 		alertFrom = number(config, "alertFrom", 1);
+		top = start.top();
 		filter = new Flips.Filter(Set.of(), number(config, "minProfit", 0), number(config, "minPrice", 0), number(config, "maxPrice", 0));
 		accent = ACCENTS.getOrDefault(config.getProperty("accent").trim().toLowerCase(Locale.ROOT), ACCENTS.get("mint"));
 		windowSize = Math.clamp(number(config, "windowSize", 90) / 100, 0.5, 1);
@@ -287,6 +290,8 @@ public class FlipsideClient implements ClientModInitializer {
 		}
 		spending();
 		if (Set.of("budget", "coins", "keep", "tax", "maxHours", "minHourly", "risk", "maxZ", "minProfit", "minPrice", "maxPrice").contains(key)) changed = true;
+		// a shorter list is there already
+		if (key.equals("top") && SCANS.values().stream().anyMatch(s -> s.top() < top)) changed = true;
 	}
 
 	/** Takes the settings out of the config, so that the defaults count. Keeps what you collected and what the mod learned. */
@@ -498,7 +503,12 @@ public class FlipsideClient implements ClientModInitializer {
 
 	static List<Entry> entries(Kind kind) {
 		Scan last = SCANS.get(kind);
-		return last == null ? List.of() : HIDDEN.isEmpty() ? last.entries() : last.entries().stream().filter(e -> !HIDDEN.contains(e.flip().id())).toList();
+		return last == null ? List.of() : last.entries().stream().filter(e -> !HIDDEN.contains(e.flip().id())).limit(top).toList();
+	}
+
+	/** How long a scan without saved histories takes, in seconds: SkyCofl allows about one request per 1.1 s. */
+	static int scanTime() {
+		return (int) Math.ceil(planning().withTop(top).looked() * 1.1 / 10) * 10;
 	}
 
 	static Orders orders() {
@@ -695,7 +705,7 @@ public class FlipsideClient implements ClientModInitializer {
 		Flips.Settings settings = spending();
 		Flips.Filter wanted = new Flips.Filter(Set.copyOf(HIDDEN), filter.minProfit(), filter.minPrice(), filter.maxPrice());
 		// the other tabs are out of date too, they scan again when you open them
-		if (changed) SCANS.replaceAll((k, old) -> new Scan(old.entries(), 0, old.coins()));
+		if (changed) SCANS.replaceAll((k, old) -> new Scan(old.entries(), 0, old.coins(), old.top()));
 		changed = false;
 		scanning = true;
 		scanError = null;
@@ -719,7 +729,7 @@ public class FlipsideClient implements ClientModInitializer {
 					Map<String, Market.Recipe> ways = new HashMap<>();
 					List<Flips.Flip> flips = new ArrayList<>();
 					for (Market.Craft c : Market.crafts(prices, recipes, s)) {
-						if (flips.size() >= s.top() * 3 || !wanted.takes(c.flip(), s.coins())) continue;
+						if (flips.size() >= s.looked() || !wanted.takes(c.flip(), s.coins())) continue;
 						flips.add(c.flip());
 						ways.put(c.flip().id(), c.recipe());
 					}
@@ -735,7 +745,7 @@ public class FlipsideClient implements ClientModInitializer {
 			Minecraft.getInstance().execute(() -> {
 				scanning = false;
 				scanError = failure;
-				if (failure == null) SCANS.put(kind, new Scan(found, System.currentTimeMillis(), settings.coins()));
+				if (failure == null) SCANS.put(kind, new Scan(found, System.currentTimeMillis(), settings.coins(), settings.top()));
 			});
 		});
 	}
@@ -911,6 +921,7 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("alertTone", "arrow");
 		p.setProperty("alertVolume", "100");
 		p.setProperty("alertFrom", "1");
+		p.setProperty("top", "12");
 		p.setProperty("minProfit", "0");
 		p.setProperty("minPrice", "0");
 		p.setProperty("maxPrice", "0");
@@ -949,7 +960,7 @@ public class FlipsideClient implements ClientModInitializer {
 		return new Flips.Settings(coins > 0 ? coins : number(p, "coins", 10_000_000),
 				(int) Math.max(1, number(p, "slots", 14)), number(p, "tax", 0.0125),
 				Math.max(0.001, number(p, "share", 0.1)), number(p, "maxHours", 2),
-				number(p, "minHourly", 100), number(p, "risk", 1), number(p, "maxZ", 3), 12);
+				number(p, "minHourly", 100), number(p, "risk", 1), number(p, "maxZ", 3), (int) Math.clamp(number(p, "top", 12), 1, 50));
 	}
 
 	/** For chat messages: includes the current mayor's tax. */

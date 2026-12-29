@@ -22,7 +22,7 @@ public class Terminal extends Screen {
 	static final int TEXT = 0xFFE9EAEC, DIM = 0xFF9DA0A6, QUIET = 0xFF34373C;
 	private static final int OFF = 0xFF5C6066; // settings without an effect
 	static final int UP = 0xFF5EE6C1, DOWN = 0xFFFF7A85, GOLD = 0xFFFFCC66, VIOLET = 0xFFA996FF, BLUE = 0xFF62B5FF;
-	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, PAD = 8, OUTBID = 45;
+	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, SECOND = 10, PAD = 8, OUTBID = 45;
 	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
 
 	/** One of your prices, drawn as a line in the graph. */
@@ -85,7 +85,7 @@ public class Terminal extends Screen {
 	private static final double[] PROFITS = {0, 1e4, 5e4, 1e5, 2.5e5, 5e5, 1e6, 2.5e6, 5e6, 1e7, 2.5e7, 5e7};
 	private static final double[] FROM = {0, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8}, UP_TO = {1e3, 1e4, 1e5, 1e6, 1e7, 1e8, ANY};
 	private static final double[] WINDOW = {70, 75, 80, 85, 90, 95, 100};
-	private static final double[] SLOTS = {14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
+	private static final double[] LISTED = {6, 8, 10, 12, 15, 20, 25, 30}, SLOTS = {14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
 
 	public Terminal(FlipsideClient.Kind kind) {
 		this(kind, Page.GRAPH);
@@ -243,9 +243,8 @@ public class Terminal extends Screen {
 			scroll = 0;
 		});
 		searchBar(g, PAD + 18, barY, LEFT - 1 - 2 * PAD - 18, barH);
-		// rows shrink on small windows so that all results fit without scrolling
-		int first = TOP + (tight ? 39 : 48), row = Math.max(20, Math.min(28, (cardTop - 4 - first) / ROWS / 4 * 4));
-		int gap = (row - 2) / 2, pad = (row - gap - 7) / 2;
+		// a line, then the 17 of the picture with the same space above and below. Lower on small windows
+		int first = TOP + (tight ? 39 : 48), row = Math.max(24, Math.min(28, (cardTop - 4 - first) / ROWS / 2 * 2)), pad = row / 2 - 8;
 		Orders.Order beaten = beaten(); // the list makes room for the popup
 		int visible = Math.max(1, (cardTop - (beaten == null ? 0 : OUTBID + 4) - first) / row);
 		if (beaten != null) outbid(g, beaten, PAD, cardTop - 4 - OUTBID, LEFT - 1 - 2 * PAD);
@@ -261,9 +260,10 @@ public class Terminal extends Screen {
 			Flips.Flip f = e.flip();
 			int y = first + i * row;
 			boolean on = f.id().equals(selected);
-			if (on || over(0, y, LEFT - 1, row)) g.fill(0, y, LEFT - 1, y + row, on ? RAISED : CARD);
-			if (on) g.fill(0, y, 2, y + row, FlipsideClient.accent());
-			slot(g, PAD, y + (row - 18) / 2, 18, icons.of(f.id()), 0);
+			if (i > 0) g.fill(PAD, y, LEFT - 1 - PAD, y + 1, LINE);
+			if (on || over(0, y, LEFT - 1, row)) g.fill(0, y + 1, LEFT - 1, y + row, on ? RAISED : CARD);
+			if (on) g.fill(0, y + 1, 2, y + row, FlipsideClient.accent());
+			slot(g, PAD, y + pad, 17, icons.of(f.id()), 0);
 
 			List<Data.Point> day = Data.current(f.id(), Data.Range.DAY, false);
 			String score = compact(f.score());
@@ -273,21 +273,22 @@ public class Terminal extends Screen {
 			// NPC prices are fixed, so the sell offers don't matter there
 			Inflation.Check check = e.kind() == FlipsideClient.Kind.NPC ? null : check(live, f.id());
 			boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
-			text(g, margin, textX, y + pad + gap, DIM);
-			text(g, marked ? label(check) : Data.risk(day), textX + this.font.width(margin), y + pad + gap, marked ? GOLD : DIM);
+			text(g, margin, textX, y + pad + SECOND, DIM);
+			text(g, marked ? label(check) : Data.risk(day), textX + this.font.width(margin), y + pad + SECOND, marked ? GOLD : DIM);
 			int after = textX + this.font.width(margin) + this.font.width(marked ? label(check) : Data.risk(day)) + 4;
 			Market.Price price = live == null ? null : live.prices().get(f.id());
-			if (price != null && after + 8 <= right - 75) bars(g, rivals(f.id(), price, e.kind()).level(), after, y + pad + gap);
-			spark(g, day, right - 72, y + pad + gap - 2, 28, 10);
+			if (price != null && after + 8 <= right - 75) bars(g, rivals(f.id(), price, e.kind()).level(), after, y + pad + SECOND);
+			spark(g, day, right - 72, y + pad + SECOND - 2, 28, 10);
 			if (day != null && !day.isEmpty()) {
 				double change = Data.change(day);
-				textRight(g, String.format(Locale.US, "%+.1f%%", change * 100), right, y + pad + gap, change >= 0 ? UP : DOWN);
+				textRight(g, String.format(Locale.US, "%+.1f%%", change * 100), right, y + pad + SECOND, change >= 0 ? UP : DOWN);
 			}
 			hits.add(new Hit(0, y, LEFT, row, () -> select(f.id())));
 			starButton(g, f.id(), textX, y + pad);
 		}
+		scrollBar(g, first, visible * row, visible, entries.size());
 		if (entries.isEmpty()) {
-			String status = FlipsideClient.scanning() ? "Scanning, up to 40 s"
+			String status = FlipsideClient.scanning() ? "Scanning, up to " + FlipsideClient.scanTime() + " s"
 					: FlipsideClient.scanError() != null ? "Scan failed" : FlipsideClient.filtered() ? "Nothing fits your filters" : "Nothing good for " + compact(FlipsideClient.planning().coins()) + " coins";
 			text(g, status, PAD, first + 8, DIM);
 			if (FlipsideClient.scanError() != null) text(g, fit(FlipsideClient.scanError(), LEFT - 17), PAD, first + 20, DOWN);
@@ -361,24 +362,33 @@ public class Terminal extends Screen {
 				.sorted(java.util.Comparator.comparing(Flips::shownName)).toList();
 		if (found.isEmpty()) text(g, searching() ? "No bazaar item with that name" : "Click the star next to an item", PAD, first + 8, DIM);
 		scroll = Math.max(0, Math.min(scroll, found.size() - visible));
-		int gap = (row - 2) / 2, pad = (row - gap - 7) / 2, right = LEFT - 1 - PAD, textX = PAD + 24;
+		int pad = row / 2 - 8, right = LEFT - 1 - PAD, textX = PAD + 24;
 		for (int i = 0; i < visible && i + scroll < found.size(); i++) {
 			String id = found.get(i + scroll);
 			Market.Price p = live.prices().get(id);
 			int y = first + i * row;
 			boolean on = id.equals(selected);
-			if (on || over(0, y, LEFT - 1, row)) g.fill(0, y, LEFT - 1, y + row, on ? RAISED : CARD);
-			if (on) g.fill(0, y, 2, y + row, FlipsideClient.accent());
-			slot(g, PAD, y + (row - 18) / 2, 18, icons.of(id), 0);
+			if (i > 0) g.fill(PAD, y, LEFT - 1 - PAD, y + 1, LINE);
+			if (on || over(0, y, LEFT - 1, row)) g.fill(0, y + 1, LEFT - 1, y + row, on ? RAISED : CARD);
+			if (on) g.fill(0, y + 1, 2, y + row, FlipsideClient.accent());
+			slot(g, PAD, y + pad, 17, icons.of(id), 0);
 			String ask = compactPrice(p.ask());
 			textRight(g, ask, right, y + pad, TEXT);
 			text(g, fit(Flips.shownName(id), right - this.font.width(ask) - 6 - textX - 10), textX + 10, y + pad, TEXT);
 			double buyAt = p.bid() + 0.1;
-			text(g, percent(flipProfit(p) / buyAt) + " after tax", textX, y + pad + gap, DIM);
-			textRight(g, compact(Math.min(p.sellsPerHour(), p.buysPerHour())), right, y + pad + gap, DIM);
+			text(g, percent(flipProfit(p) / buyAt) + " after tax", textX, y + pad + SECOND, DIM);
+			textRight(g, compact(Math.min(p.sellsPerHour(), p.buysPerHour())), right, y + pad + SECOND, DIM);
 			hits.add(new Hit(0, y, LEFT, row, () -> select(id)));
 			starButton(g, id, textX, y + pad);
 		}
+		scrollBar(g, first, visible * row, visible, found.size());
+	}
+
+	/** Shows that the list goes on. */
+	private void scrollBar(GuiGraphicsExtractor g, int y, int h, int visible, int all) {
+		if (all <= visible) return;
+		int size = Math.max(8, h * visible / all), at = y + (h - size) * scroll / (all - visible);
+		g.fill(LEFT - 4, at, LEFT - 2, at + size, QUIET);
 	}
 
 	/** Coins per item for a buy order and a sell offer at the live prices, after tax. */
@@ -457,6 +467,7 @@ public class Terminal extends Screen {
 				v -> v == 2 ? "Strict" : v == 3 ? "Normal" : v == 5 ? "Loose" : v == 10 ? "Very loose" : plain(v));
 
 		row = heading(g, x, row + 8, w, "Only show");
+		row = steps(g, x, row, w, "Flips in the list", "Scroll to see them all. With " + plain(FlipsideClient.amount("top")) + " the first scan takes about " + FlipsideClient.scanTime() + " s", "top", LISTED, Terminal::number);
 		row = steps(g, x, row, w, "Profit from", "What a flip has to earn with all your coins, as in its plan", "minProfit", PROFITS, v -> v == 0 ? "Any" : compact(v));
 		// the lowest price stays under the highest
 		double from = FlipsideClient.amount("minPrice"), to = FlipsideClient.amount("maxPrice");
@@ -581,7 +592,7 @@ public class Terminal extends Screen {
 		row = heading(g, x, below, w, String.format(Locale.US, "Saved market data, %.1f MB", Cache.size() / 1e6));
 		row = paragraph(g, "Price history and the item list, so the terminal loads faster. Old files are deleted automatically.", x, row + 5, w);
 		confirm(g, x, row + 5, "Delete cache", "Yes, delete", () -> FlipsideClient.clearCache(all ->
-				done = all ? "The saved market data is deleted. The next scan takes about 40 s" : "Some files could not be deleted"));
+				done = all ? "The saved market data is deleted. The next scan takes about " + FlipsideClient.scanTime() + " s" : "Some files could not be deleted"));
 	}
 
 	/** Asks before it does anything. The first click never lands on the button that does it. */
