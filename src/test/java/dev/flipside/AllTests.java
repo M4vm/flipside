@@ -6,6 +6,7 @@ public class AllTests {
 		FlipTest.main(args);
 		OrderTest.main(args);
 		AdviceTest.main(args);
+		RivalsTest.main(args);
 		MarketTest.main(args);
 		DataTest.main(args);
 		InflationTest.main(args);

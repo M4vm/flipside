@@ -96,6 +96,7 @@ final class Data {
 	private static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 	private static volatile Filled filled;
 	private static volatile Snapshot snapshot;
+	static final Rivals RIVALS = new Rivals(); // learns from every download of the live prices
 	private static volatile List<Forecast.Term> terms;
 	private static volatile long termsNext;
 	private static volatile long snapshotTried;
@@ -133,7 +134,9 @@ final class Data {
 	static synchronized Snapshot latest() throws IOException, InterruptedException {
 		Snapshot last = snapshot;
 		if (last == null || System.currentTimeMillis() - last.at() > SHARED_MS) {
-			snapshot = last = parse(Flips.get("https://api.hypixel.net/v2/skyblock/bazaar").getAsJsonObject(), true);
+			Snapshot fresh = parse(Flips.get("https://api.hypixel.net/v2/skyblock/bazaar").getAsJsonObject(), true);
+			if (last != null) RIVALS.seen(last, fresh);
+			snapshot = last = fresh;
 		}
 		return last;
 	}

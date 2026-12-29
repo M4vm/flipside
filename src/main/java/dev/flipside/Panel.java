@@ -158,7 +158,7 @@ final class Panel {
 		double paid = FlipsideClient.orders().ledger.paid(name);
 		Inflation.Check check = Terminal.check(live, item);
 		boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
-		if (!place(client, screen, 164 + (paid > 0 ? LINE : 0) + (marked ? LINE : 0))) return;
+		if (!place(client, screen, 164 + LINE + (paid > 0 ? LINE : 0) + (marked ? LINE : 0))) return;
 		g.pose().pushMatrix();
 		g.pose().scale(zoom, zoom);
 		content(g, client.font, live, name, paid, marked ? check : null, check, title, (int) Math.floor(mouseX / zoom), (int) Math.floor(mouseY / zoom));
@@ -237,6 +237,8 @@ final class Panel {
 		y = pair(g, font, x, y, right, "Usual price", check == null ? "-" : Terminal.compactPrice(check.normal()), Terminal.TEXT);
 		if (mark != null) y = pair(g, font, x, y, right, mark.level() == Inflation.Level.INFLATED ? "Possibly inflated" : "Wide gap", "", Terminal.GOLD);
 		y = pair(g, font, x, y, right, "Trades/h", Terminal.compact(Math.min(p.sellsPerHour(), p.buysPerHour())), Terminal.TEXT);
+		Rivals.Level rivals = Data.RIVALS.rating(item, p, true, true).level();
+		y = pair(g, font, x, y, right, "Competition", rivals.label, rivals == Rivals.Level.HIGH ? Terminal.GOLD : Terminal.TEXT);
 		g.text(font, "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old", x, y, Terminal.DIM, false);
 	}
 

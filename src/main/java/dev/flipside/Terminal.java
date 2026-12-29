@@ -275,6 +275,9 @@ public class Terminal extends Screen {
 			boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
 			text(g, margin, textX, y + pad + gap, DIM);
 			text(g, marked ? label(check) : Data.risk(day), textX + this.font.width(margin), y + pad + gap, marked ? GOLD : DIM);
+			int after = textX + this.font.width(margin) + this.font.width(marked ? label(check) : Data.risk(day)) + 4;
+			Market.Price price = live == null ? null : live.prices().get(f.id());
+			if (price != null && after + 8 <= right - 75) bars(g, rivals(f.id(), price, e.kind()).level(), after, y + pad + gap);
 			spark(g, day, right - 72, y + pad + gap - 2, 28, 10);
 			if (day != null && !day.isEmpty()) {
 				double change = Data.change(day);
@@ -289,6 +292,16 @@ public class Terminal extends Screen {
 			text(g, status, PAD, first + 8, DIM);
 			if (FlipsideClient.scanError() != null) text(g, fit(FlipsideClient.scanError(), LEFT - 17), PAD, first + 20, DOWN);
 		}
+	}
+
+	/** An NPC flip has no sell offer, and what you craft is only sold. */
+	private static Rivals.Rating rivals(String id, Market.Price p, FlipsideClient.Kind kind) {
+		return Data.RIVALS.rating(id, p, kind != FlipsideClient.Kind.CRAFT, kind != FlipsideClient.Kind.NPC);
+	}
+
+	/** Competition as one to three bars, 8x7. */
+	private static void bars(GuiGraphicsExtractor g, Rivals.Level level, int x, int y) {
+		for (int i = 0; i < 3; i++) g.fill(x + i * 3, y + 4 - i * 2, x + i * 3 + 2, y + 7, i > level.ordinal() ? QUIET : level == Rivals.Level.HIGH ? GOLD : DIM);
 	}
 
 	/** True if the list shows items to look up, not the results of a scan. */
@@ -1418,7 +1431,7 @@ public class Terminal extends Screen {
 		String note = f == null ? "" : qty < 1 ? few
 				: qty + batch(entry) > f.most() ? kind == FlipsideClient.Kind.NPC ? "Most the NPC buys in a day" : "Most that fits in one order"
 				: FlipsideClient.usesPurse() ? kept > 0 ? compact(kept) + " is kept back" : "" : "For " + compact(now.coins()) + " coins, not your purse";
-		int height = Math.min(bottom - y, 102 + (note.isEmpty() ? 0 : 11) + (ingredients + extra.size()) * 11);
+		int height = Math.min(bottom - y, 115 + (note.isEmpty() ? 0 : 11) + (ingredients + extra.size()) * 11);
 		y = bottom - height;
 		box(g, x, y, w, height, CARD, LINE);
 		boolean hidden = FlipsideClient.hidden(selected);
@@ -1430,6 +1443,7 @@ public class Terminal extends Screen {
 			int row = pair(g, x, y + 8, w, "Buy order", price(p.bid() + 0.1), TEXT);
 			row = pair(g, x, row, w, "Sell offer", price(p.ask() - 0.1), TEXT);
 			row = pair(g, x, row, w, "Profit each", (each >= 0 ? "+" : "") + compactPrice(each), each >= 0 ? UP : DOWN);
+			row = competition(g, x, row, w, p, kind);
 			text(g, each <= 0 ? "No profit right now" : now.affordable(buyAt) < 1 ? few : "No trades this week", x + 8, row, DIM);
 			openButton(g, x + 4, bottom - 21, w - 8, () -> open(Flips.shownName(selected), null));
 			return;
@@ -1442,6 +1456,7 @@ public class Terminal extends Screen {
 		row = pair(g, x, row, w, "Quantity", number(qty), TEXT);
 		row = pair(g, x, row, w, "Est. fill time", hours(f.hours() / f.qty() * qty), TEXT);
 		row = pair(g, x, row, w, "Est. profit", (each >= 0 ? "+" : "") + compact(each * qty), each >= 0 ? UP : DOWN);
+		row = competition(g, x, row, w, p, kind);
 		if (!note.isEmpty()) {
 			text(g, fit(note, w - 16), x + 8, row - 1, DIM);
 			row += 11;
@@ -1462,6 +1477,13 @@ public class Terminal extends Screen {
 			row += 11;
 		}
 		openButton(g, x + 4, bottom - 21, w - 8, () -> open(entry == null ? Flips.shownName(selected) : entry.name(), entry));
+	}
+
+	/** How often the best price gets beaten. */
+	private int competition(GuiGraphicsExtractor g, int x, int y, int w, Market.Price p, FlipsideClient.Kind kind) {
+		Rivals.Rating rating = rivals(selected, p, kind);
+		bars(g, rating.level(), x + 8 + this.font.width("Outbid ") + 2, y);
+		return pair(g, x, y, w, "Outbid", rating.level().label + ", " + rating.every(), rating.level() == Rivals.Level.HIGH ? GOLD : TEXT);
 	}
 
 	/** What there is to do besides one craft, and that there are more ingredients than fit. */

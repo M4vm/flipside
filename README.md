@@ -26,6 +26,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Tabs for bazaar, NPC and craft flips, a search for every bazaar item, and favorites
 - Craft flips include combining enchanted books, and crafting an ingredient yourself when that is cheaper
 - Works out the quantity, fill time and profit from your purse
+- Shows the competition for each flip: how often the best price gets beaten
 - Warns about prices that look inflated and margins that are unusually wide
 
 **Understand the price**
@@ -117,6 +118,7 @@ Press **E** or **Esc** to close the terminal.
 | Bar next to an order | How much of it has traded. Exact while you are alone at your price. If others share it, at least this much, and it can lag behind. Starts about 90 seconds after you place the order |
 | **Craft first** | Ingredients that are cheaper to craft than to buy. The list above it has what to buy |
 | **Best, Outbid, Claim, Expired** | The state of your order |
+| Three small bars, **Outbid** | The competition: how often someone beats the best price. Low is less than 15 times an hour, high (gold) is 40 or more. It starts as a guess from the coins that trade and gets better during the first 5 minutes the terminal is open |
 | **Better wait, Better move** | For an outbid order. Moving means cancelling it and placing it again at the best price. It compares what that costs with what your coins could earn while you wait. The time is when about half of such orders are first again. Point at the order for the numbers |
 | **2nd** | Only your own other order is better, so you are not outbid |
 | Gold or white frame on a slot | Outbid, or ready to claim |
