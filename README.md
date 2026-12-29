@@ -41,7 +41,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 
 **Follow your orders**
 - Shows how much of each order has traded, read from the bazaar's public order book
-- Tells you with a sound when you are outbid, how many items are ahead of you and how long they need
+- Tells you with a sound when you are outbid, and whether it is better to wait or to move the order: how long waiting takes and what moving costs
 - Shows your orders on screen while you play
 - Tracks your real profit after tax, per day and per item
 - Lists what you bought and still have: what you paid, what it is worth now, and what is not on sale yet
@@ -117,6 +117,7 @@ Press **E** or **Esc** to close the terminal.
 | Bar next to an order | How much of it has traded. Exact while you are alone at your price. If others share it, at least this much, and it can lag behind. Starts about 90 seconds after you place the order |
 | **Craft first** | Ingredients that are cheaper to craft than to buy. The list above it has what to buy |
 | **Best, Outbid, Claim, Expired** | The state of your order |
+| **Better wait, Better move** | For an outbid order. Moving means cancelling it and placing it again at the best price. It compares what that costs with what your coins could earn while you wait. The time is when about half of such orders are first again. Point at the order for the numbers |
 | **2nd** | Only your own other order is better, so you are not outbid |
 | Gold or white frame on a slot | Outbid, or ready to claim |
 

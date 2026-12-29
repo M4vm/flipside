@@ -5,6 +5,7 @@ public class AllTests {
 	public static void main(String[] args) throws Exception {
 		FlipTest.main(args);
 		OrderTest.main(args);
+		AdviceTest.main(args);
 		MarketTest.main(args);
 		DataTest.main(args);
 		InflationTest.main(args);

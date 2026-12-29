@@ -49,8 +49,8 @@ public class OrderTest {
 		check(Orders.realTax(t.open.get(2), 99.7, 1) == 0, "cheap items can't tell the tax");
 		var book = java.util.List.of(new Data.Level(412063.3, 40), new Data.Level(412063.4, 60), new Data.Level(412063.5, 14), new Data.Level(412070, 500));
 		t.look(shard, new Data.Book(book, java.util.List.of())); check(shard.ahead == 100 && shard.queue().equals("100 ahead"), "ahead of a sell offer: " + shard.queue());
-		shard.rate = 600; check(shard.queue().equals("100 ahead, about 10 min"), shard.queue()); shard.rate = 60_000; check(shard.queue().endsWith("under 1 min"), shard.queue());
-		shard.rate = 25; check(shard.queue().endsWith("about 4 h"), shard.queue());
+		shard.rate = 600; check(shard.queue().equals("100 ahead, about 52 min"), shard.queue()); shard.rate = 60_000; check(shard.queue().endsWith(", about 2 min") || shard.queue().endsWith(", about 3 min"), shard.queue());
+		shard.rate = 25; check(shard.queue().endsWith("over 3 h"), shard.queue());
 		t.look(soul, new Data.Book(java.util.List.of(), java.util.List.of(new Data.Level(44975.5, 7), new Data.Level(44975.1, 2000), new Data.Level(44000, 9)))); check(soul.ahead == 7, "ahead of a buy order");
 		menu(dir);
 		follow();

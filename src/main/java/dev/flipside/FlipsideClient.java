@@ -455,6 +455,16 @@ public class FlipsideClient implements ClientModInitializer {
 		}
 	}
 
+	/** Whether to wait or to move an outbid order, or null if there is nothing to say. */
+	static Advice advice(Orders.Order o) {
+		Data.Snapshot live = Data.live();
+		String id = live == null || !o.outbid ? null : live.idByName().get(o.name);
+		Market.Price p = id == null ? null : live.prices().get(id);
+		if (p == null) return null;
+		Ledger.Speeds speeds = ORDERS.ledger.speeds(baseShare);
+		return ORDERS.advice(o, live.deep().get(id), tax(), p.sellsPerHour() * speeds.share(o.name, true), p.buysPerHour() * speeds.share(o.name, false));
+	}
+
 	private static void save() {
 		try {
 			ORDERS.save(stateFile());
@@ -838,9 +848,11 @@ public class FlipsideClient implements ClientModInitializer {
 					Data.Book best = prices.get(o.name);
 					if (best == null || o.filled || o.expired) continue;
 					if (ORDERS.alert(o, best, alertFrom)) {
-						if (chatLines) client.player.sendSystemMessage(Chat.outbid(o, o.buy ? best.bid() : best.ask()));
-						else sayLink(String.format(Locale.US, "Outbid: your %s. Best is now %,.1f%s. [Open orders]",
-								o.describe(), o.buy ? best.bid() : best.ask(), o.ahead > 0 ? " (" + o.queue() + ")" : ""), "/flips manage");
+						Advice advice = advice(o);
+						if (chatLines) client.player.sendSystemMessage(Chat.outbid(o, o.buy ? best.bid() : best.ask(), advice));
+						else sayLink(String.format(Locale.US, "Outbid: your %s. Best is now %,.1f%s. %s[Open orders]",
+								o.describe(), o.buy ? best.bid() : best.ask(), o.ahead > 0 ? " (" + o.queue() + ")" : "",
+								advice == null ? "" : advice.first() + ". " + advice.second() + ". "), "/flips manage");
 						alertSound();
 					}
 				}

@@ -62,13 +62,12 @@ final class Orders {
 			return traded <= 0 || filled ? "" : Math.max(1, 100L * traded / qty) + "%";
 		}
 
-		/** Like "1,200 ahead, about 8 min": how long the bazaar needs to trade what is in front of you, if nobody else joins. Empty if unknown. */
+		/** Like "1,200 ahead, about 8 min": how long it usually takes until you are first again. Empty if unknown. */
 		String queue() {
 			if (ahead <= 0) return "";
 			String items = String.format(java.util.Locale.US, "%,d ahead", ahead);
 			if (rate <= 0) return items;
-			double minutes = ahead / rate * 60;
-			return items + (minutes < 1 ? ", under 1 min" : minutes < 90 ? ", about " + Math.round(minutes) + " min" : ", about " + Math.round(minutes / 60) + " h");
+			return items + ", " + Advice.time(Advice.waiting(buy, ahead, rate));
 		}
 
 		/** How long the order was up at that moment, or 0 if nobody knows. */
@@ -121,6 +120,7 @@ final class Orders {
 	private static final Pattern OWNER = Pattern.compile("^By: (?:\\[[^]]+] )?(\\S+)");
 	private static final long SETTLED = 90_000; // Hypixel's data is up to a minute old
 	private static final long PART = 30 * 60_000; // an open order counts for the fill speed this often
+	private static final int DEEPEST = 30; // the most prices Hypixel sends for one side
 
 	// anchored at the start, so another player's chat line can't fake one
 	private static final Pattern SETUP = Pattern.compile("^\\[Bazaar\\] (Buy Order|Sell Offer) Setup! ([\\d,]+)x (.+) for ([\\d,.]+) coins");
@@ -344,6 +344,14 @@ final class Orders {
 		}
 		if (o.ahead > 0) o.second = false;
 		return o.ahead > 0;
+	}
+
+	/** Whether to wait or to move this order, or null if it isn't outbid or a price is missing. The two numbers are the items per hour your own orders get. */
+	Advice advice(Order o, Data.Book book, double tax, double buying, double selling) {
+		if (!o.outbid || o.filled || o.expired || book == null || book.asks().isEmpty() || book.bids().isEmpty()) return null;
+		List<Data.Level> side = o.buy ? book.bids() : book.asks();
+		boolean longer = side.size() >= DEEPEST && o.behind(side.getLast().price());
+		return Advice.of(o, Math.max(1, o.qty - Math.max(o.traded, o.claimed)), longer, quote(o.name, book), o.buy ? 0 : ledger.paid(o.name), tax, buying, selling);
 	}
 
 	/** Prices for a new order that is just the best one. If your own order already is, there is no use in beating it, so that is its price. */

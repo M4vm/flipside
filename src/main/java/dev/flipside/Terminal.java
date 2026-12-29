@@ -22,7 +22,7 @@ public class Terminal extends Screen {
 	static final int TEXT = 0xFFE9EAEC, DIM = 0xFF9DA0A6, QUIET = 0xFF34373C;
 	private static final int OFF = 0xFF5C6066; // settings without an effect
 	static final int UP = 0xFF5EE6C1, DOWN = 0xFFFF7A85, GOLD = 0xFFFFCC66, VIOLET = 0xFFA996FF, BLUE = 0xFF62B5FF;
-	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, PAD = 8, OUTBID = 33;
+	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, PAD = 8, OUTBID = 45;
 	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
 
 	/** One of your prices, drawn as a line in the graph. */
@@ -65,6 +65,8 @@ public class Terminal extends Screen {
 	private int stockScroll;
 	private String removing; // the item on the stock page that waits for a yes
 	private boolean settings; // the settings are open in place of the graph and the order book
+	private Orders.Order pointed; // the outbid order under the mouse, its card comes last
+	private int pointedY; // where that order is drawn, the card goes above it
 	private String hint; // what the setting under the mouse does
 	private int hiddenScroll, settingsTab;
 	private boolean off; // the setting being drawn has no effect right now, so it is grey and can't be clicked
@@ -145,6 +147,7 @@ public class Terminal extends Screen {
 		my = (int) Math.floor(mouseY / mouseScaleY) - top;
 
 		hits.clear();
+		pointed = null;
 		g.pose().pushMatrix();
 		g.pose().scale(scale, scale);
 		g.pose().translate(left, top);
@@ -168,6 +171,7 @@ public class Terminal extends Screen {
 			side(g, entries, live);
 		}
 		bottomBar(g, live);
+		if (pointed != null) adviceCard(g, pointed);
 		toast(g);
 		g.pose().popMatrix();
 	}
@@ -1340,6 +1344,10 @@ public class Terminal extends Screen {
 			else textRight(g, o.found ? "" : age(o.placedAt), x + w - 50, ry + 3 + half, DIM);
 			String status = o.status();
 			boolean beaten = o.outbid && !o.filled;
+			if (beaten && over(x, ry, w, 13)) {
+				pointed = o;
+				pointedY = ry;
+			}
 			int statusX = x + w - this.font.width(status) - 4;
 			textRight(g, status, x + w, ry + 3 + half, o.expired ? GOLD : o.filled || beaten && over(statusX, ry, x + w - statusX, 13) ? TEXT : beaten ? GOLD : DIM);
 			String id = live == null ? null : live.idByName().get(o.name);
@@ -1592,12 +1600,37 @@ public class Terminal extends Screen {
 	private void outbid(GuiGraphicsExtractor g, Orders.Order o, int x, int y, int w) {
 		box(g, x, y, w, OUTBID, RAISED, GOLD);
 		text(g, fit("Outbid: " + o.name, w - 30), x + 8, y + 6, GOLD);
-		text(g, fit(o.ahead > 0 ? o.queue() : (o.buy ? "Buy order at " : "Sell offer at ") + price(o.price), w - 62), x + 8, y + 20, TEXT);
+		if (over(x, y, w, OUTBID)) {
+			pointed = o;
+			pointedY = y;
+		}
+		Advice advice = FlipsideClient.advice(o);
+		text(g, fit(advice != null ? advice.first() : o.ahead > 0 ? o.queue() : (o.buy ? "Buy order at " : "Sell offer at ") + price(o.price), w - 16), x + 8, y + 19, TEXT);
+		if (advice != null) text(g, fit(advice.second(), w - 62), x + 8, y + 32, DIM);
 		icon(g, x + w - 16, y + 3, 13, 13, CROSS, 0, false, () -> o.dismissed = true);
-		chip(g, x + w - 47, y + 17, 44, 13, "Orders", false, () -> {
+		chip(g, x + w - 47, y + 29, 44, 13, "Orders", false, () -> {
 			o.dismissed = true;
 			openOrders();
 		});
+	}
+
+	/** The numbers behind "wait or move", above the order. */
+	private void adviceCard(GuiGraphicsExtractor g, Orders.Order o) {
+		Advice advice = FlipsideClient.advice(o);
+		if (advice == null) return;
+		List<Advice.Row> rows = new ArrayList<>(List.of(new Advice.Row(o.buy ? "Your buy order" : "Your sell offer", price(o.price), false),
+				new Advice.Row("Items ahead", number(o.ahead), false)));
+		rows.addAll(advice.rows());
+		int inner = this.font.width(advice.first());
+		for (Advice.Row r : rows) inner = Math.max(inner, this.font.width(r.label()) + 12 + this.font.width(r.value()));
+		int w = inner + 14, h = 25 + rows.size() * 11, x = Math.max(4, Math.min(mx + 8, vw - w - 4)), y = Math.max(TOP + 4, pointedY - h - 3);
+		box(g, x, y, w, h, BG, 0xFF5C6066);
+		text(g, advice.first(), x + 7, y + 7, GOLD);
+		for (int i = 0; i < rows.size(); i++) {
+			Advice.Row r = rows.get(i);
+			text(g, r.label(), x + 7, y + 20 + i * 11, DIM);
+			textRight(g, r.value(), x + w - 7, y + 20 + i * 11, r.loss() ? DOWN : TEXT);
+		}
 	}
 
 	@Override
@@ -1786,8 +1819,9 @@ public class Terminal extends Screen {
 
 	static String compact(double v) {
 		double a = Math.abs(v);
-		if (a >= 1e9) return String.format(Locale.US, "%.1fB", v / 1e9);
-		if (a >= 1e6) return String.format(Locale.US, "%.1fM", v / 1e6);
+		// from where it would round up to the next unit
+		if (a >= 999.95e6) return String.format(Locale.US, "%.1fB", v / 1e9);
+		if (a >= 999_500) return String.format(Locale.US, "%.1fM", v / 1e6);
 		if (a >= 1e4) return String.format(Locale.US, "%.0fk", v / 1e3);
 		return number(Math.round(v));
 	}

@@ -66,14 +66,18 @@ final class Chat {
 		return finish(line, card, e.name());
 	}
 
-	/** best is the best price of another player. */
-	static Component outbid(Orders.Order o, double best) {
+	/** best is the best price of another player. advice may be null. */
+	static Component outbid(Orders.Order o, double best, Advice advice) {
 		MutableComponent line = Component.empty().append(icon(o.name)), card = title(o.name);
 		line.append(text("Outbid ", COINS)).append(text(String.format(Locale.US, "%,d ", o.qty) + o.name, TEXT))
-				.append(text("  " + (o.ahead > 0 ? o.queue() : "best is " + Terminal.compactPrice(best)), QUIET)).append(orders());
+				.append(text("  " + (advice != null ? advice.line() : o.ahead > 0 ? o.queue() : "best is " + Terminal.compactPrice(best)), QUIET)).append(orders());
 		row(card, o.buy ? "Your buy order" : "Your sell offer", Terminal.price(o.price), TEXT);
 		row(card, "Best now", Terminal.price(best), COINS);
-		if (o.ahead > 0) row(card, "Before yours", o.queue(), TEXT);
+		if (o.ahead > 0) row(card, "Before yours", String.format(Locale.US, "%,d", o.ahead), TEXT);
+		if (advice != null) {
+			for (Advice.Row r : advice.rows()) row(card, r.label(), r.value(), r.loss() ? LOSS : TEXT);
+			card.append(text("\n" + advice.first(), COINS));
+		} else if (o.ahead > 0) row(card, "Waiting", o.queue(), TEXT);
 		return finish(line, card, o.name);
 	}
 
