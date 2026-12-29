@@ -77,7 +77,7 @@ The mod runs only on Minecraft 26.2 and needs Java 25. Opening items with `/bz` 
 
 Press **B** on SkyBlock, or type `/flips`. You can change the key under *Options > Controls > Key Binds > Flipside*.
 
-1. Pick a flip on the left. The box on the bottom right shows the prices, quantity, fill time and profit.
+1. Pick a flip on the left. The box on the bottom right shows the prices, quantity, fill time, profit and competition.
 2. Click **Open in bazaar**. The mod searches for the item and frames it in the results. You click it and place the order yourself.
    The panel on the left has copy buttons for the price and the amount. The one the menu asks for is highlighted.
 3. If you get outbid, click **Orders** in the popup or the chat line to open your bazaar orders.
