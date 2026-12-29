@@ -63,6 +63,7 @@ public class Terminal extends Screen {
 
 	private Page page;
 	private int stockScroll;
+	private String removing; // the item on the stock page that waits for a yes
 	private boolean settings; // the settings are open in place of the graph and the order book
 	private String hint; // what the setting under the mouse does
 	private int hiddenScroll, settingsTab;
@@ -201,6 +202,7 @@ public class Terminal extends Screen {
 	private void pageButton(GuiGraphicsExtractor g, int x, String label, Page to) {
 		chip(g, x, 7, 48, 17, label, page == to, () -> {
 			page = page == to ? Page.GRAPH : to;
+			removing = null;
 			settings = false;
 		});
 	}
@@ -765,14 +767,14 @@ public class Terminal extends Screen {
 		}
 
 		List<String> notes = new ArrayList<>();
-		if (idle > 0) notes.add("Not on sale: " + compact(idle) + ". Items you used yourself count too");
+		if (idle > 0) notes.add("Not on sale: " + compact(idle) + ". Remove items you used with the X");
 		notes.add("Worth is what new sell offers bring after tax");
 		int bottom = vh - BOTTOM - PAD - notes.size() * 11;
 		for (int i = 0; i < notes.size(); i++) text(g, fit(notes.get(i), w), x, bottom + 2 + i * 11, DIM);
 
 		int visible = Math.max(1, (bottom - 2 - y - 12) / row), prices = x + w - 58;
 		stockScroll = Math.max(0, Math.min(stockScroll, stock.size() - visible));
-		text(g, stock.size() <= visible ? "Item" : "Item " + (stockScroll + 1) + " to " + (stockScroll + visible) + " of " + stock.size(), x, y, DIM);
+		text(g, stock.size() <= visible ? "Item" : "Item " + (stockScroll + 1) + " to " + (stockScroll + visible) + " of " + stock.size(), x + 13, y, DIM);
 		textRight(g, "Price paid, now", prices, y, DIM);
 		textRight(g, "Profit", x + w, y, DIM);
 		y += 12;
@@ -780,9 +782,22 @@ public class Terminal extends Screen {
 			Orders.Stock s = stock.get(i + stockScroll);
 			String id = live == null ? null : live.idByName().get(s.name());
 			g.fill(x, y, x + w, y + 1, LINE);
-			if (id != null && over(x, y, w, row)) g.fill(x, y + 1, x + w, y + row, CARD);
-			slot(g, x, y + 3, 21, id == null ? ItemStack.EMPTY : icons.of(id), 0);
-			int textX = x + 27, one = y + 5, two = y + 15;
+			boolean asks = s.name().equals(removing);
+			if (asks || id != null && over(x, y, w, row)) g.fill(x, y + 1, x + w, y + row, CARD);
+			slot(g, x + 13, y + 3, 21, id == null ? ItemStack.EMPTY : icons.of(id), 0);
+			int textX = x + 40, one = y + 5, two = y + 15;
+			if (asks) {
+				// the yes is not where the first click was
+				int keepX = x + w - 38, yesX = keepX - 51;
+				text(g, fit("Remove " + s.name() + "?", yesX - 6 - textX), textX, one, TEXT);
+				text(g, fit("Selling it won't count as profit", yesX - 6 - textX), textX, two, DIM);
+				chip(g, yesX, y + 6, 48, 15, "Remove", false, () -> {
+					FlipsideClient.removeStock(s.name());
+					removing = null;
+				});
+				chip(g, keepX, y + 6, 34, 15, "Keep", false, () -> removing = null);
+				continue;
+			}
 			text(g, fit(s.name(), prices - 62 - textX), textX, one, TEXT);
 			int out = s.listed() + s.sold();
 			String amount = number(s.qty()) + ", " + age(s.from()) + ", ";
@@ -797,6 +812,9 @@ public class Terminal extends Screen {
 				textRight(g, String.format(Locale.US, "%+.1f%%", s.profit() / s.paid() * 100), x + w, two, color);
 			}
 			if (id != null) hits.add(new Hit(x, y, w, row, () -> select(id)));
+			// after the row, so that it gets the click
+			glyph(g, CROSS, x + 3, y + 11, over(x, y + 1, 12, row - 1) ? TEXT : 0xFF6B6F76);
+			hits.add(new Hit(x, y + 1, 12, row - 1, () -> removing = s.name()));
 		}
 	}
 

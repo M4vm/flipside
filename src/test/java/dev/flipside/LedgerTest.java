@@ -60,6 +60,12 @@ public class LedgerTest {
 		o.open.getFirst().filled = false; o.open.getFirst().expired = true; check(o.stock(books::get, TAX).get(1).listed() == 0, "an expired offer doesn't sell");
 		o = say(new Orders(), "Bought 10x Coal for 100 coins!", "Sell Offer Setup! 64x Coal for 1,264 coins."); check(o.stock(books::get, TAX).getFirst().listed() == 10, "never more than you bought");
 
+		// items you used up are taken off the list. Others stay, and what you earned too
+		o = say(new Orders(), "Bought 10x Coal for 100 coins!", "Bought 5x Coal for 60 coins!", "Bought 2x Wheat for 8 coins!", "Sold 5x Coal for 100 coins!"); double before = o.ledger.total();
+		o.ledger.remove("Coal"); o.ledger.remove("Nothing");
+		check(o.ledger.held().size() == 1 && o.ledger.held().getFirst().name().equals("Wheat") && o.ledger.unsold() == 8, "only that item is gone"); near(o.ledger.total(), before, "profit stays");
+		say(o, "Sold 10x Coal for 300 coins!"); near(o.ledger.total(), before, "selling it later is no profit"); near(o.ledger.unpriced(), 300, "but kept apart");
+
 		// what the mod's own chat lines say
 		long[] t = {1_000_000}; o = new Orders(); o.clock = () -> t[0];
 		say(o, "Buy Order Setup! 910x Soulflow for 49,100,870 coins."); var e = o.event;

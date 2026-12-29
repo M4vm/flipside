@@ -197,6 +197,11 @@ final class Ledger {
 		return new ArrayList<>(byName.values());
 	}
 
+	/** Forgets the unsold items of this name, for example because you used them. Selling some later has no known cost. */
+	void remove(String name) {
+		state.lots.removeIf(l -> l.name.equals(name));
+	}
+
 	/** What you paid for bazaar items that you haven't sold there yet. */
 	double unsold() {
 		return state.lots.stream().mapToDouble(l -> l.qty * l.each).sum();

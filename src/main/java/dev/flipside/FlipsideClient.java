@@ -315,6 +315,12 @@ public class FlipsideClient implements ClientModInitializer {
 		return true;
 	}
 
+	/** Takes an item off the stock page. */
+	static void removeStock(String name) {
+		ORDERS.ledger.remove(name);
+		save();
+	}
+
 	static int accent() {
 		return accent;
 	}
