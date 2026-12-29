@@ -1804,7 +1804,7 @@ public class Terminal extends Screen {
 	}
 
 	static String number(double v) {
-		return Math.abs(v - Math.rint(v)) < 0.05 ? String.format(Locale.US, "%,.0f", v) : String.format(Locale.US, "%,.1f", v);
+		return Flips.number(v);
 	}
 
 	/** Always one decimal, so that prices line up. */
@@ -1814,20 +1814,15 @@ public class Terminal extends Screen {
 	}
 
 	static String price(double v) {
-		return String.format(Locale.US, "%,.1f", v);
+		return Flips.price(v);
 	}
 
 	static String compact(double v) {
-		double a = Math.abs(v);
-		// from where it would round up to the next unit
-		if (a >= 999.95e6) return String.format(Locale.US, "%.1fB", v / 1e9);
-		if (a >= 999_500) return String.format(Locale.US, "%.1fM", v / 1e6);
-		if (a >= 1e4) return String.format(Locale.US, "%.0fk", v / 1e3);
-		return number(Math.round(v));
+		return Flips.compact(v);
 	}
 
 	static String signed(double v) {
-		return (Math.round(v) > 0 ? "+" : "") + compact(v);
+		return Flips.signed(v);
 	}
 
 	/** Like compactPrice, without decimals that don't matter. */

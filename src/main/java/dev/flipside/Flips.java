@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -326,6 +327,27 @@ public final class Flips {
 
 	static boolean positive(JsonObject o, String key) {
 		return o.has(key) && !o.get(key).isJsonNull() && o.get(key).getAsDouble() > 0;
+	}
+
+	static String number(double v) {
+		return Math.abs(v - Math.rint(v)) < 0.05 ? String.format(Locale.US, "%,.0f", v) : String.format(Locale.US, "%,.1f", v);
+	}
+
+	static String price(double v) {
+		return String.format(Locale.US, "%,.1f", v);
+	}
+
+	static String compact(double v) {
+		double a = Math.abs(v);
+		// from where it would round up to the next unit
+		if (a >= 999.95e6) return String.format(Locale.US, "%.1fB", v / 1e9);
+		if (a >= 999_500) return String.format(Locale.US, "%.1fM", v / 1e6);
+		if (a >= 1e4) return String.format(Locale.US, "%.0fk", v / 1e3);
+		return number(Math.round(v));
+	}
+
+	static String signed(double v) {
+		return (Math.round(v) > 0 ? "+" : "") + compact(v);
 	}
 
 	/** A price as you would type it into a sign: no commas, and a decimal only if there is one. */

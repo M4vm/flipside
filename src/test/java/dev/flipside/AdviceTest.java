@@ -18,7 +18,7 @@ public class AdviceTest {
 		check(sell(600, 96, 90).verdict() == Advice.Verdict.WAIT && sell(3000, 96, 90).verdict() == Advice.Verdict.MOVE, "a guessed wait counts 3 h, a certain one in full");
 		var loss = sell(600, 95, 95); check(loss.verdict() == Advice.Verdict.OPEN && loss.first().equals("Waiting: over 3 h") && loss.second().equals("Moving loses 950"), "below what you paid: " + loss);
 		var already = sell(600, 99.9, 120); check(already.verdict() == Advice.Verdict.MOVE && already.profit() < 0, "it lost coins before too, so only the 0.1 counts: " + already);
-		check(Terminal.compact(999_900).equals("1.0M") && Terminal.compact(999_400).equals("999k") && Terminal.compact(-999_960_000).equals("-1.0B") && Terminal.compact(9_999).equals("9,999"), "rounds into the next unit");
+		check(Flips.compact(999_900).equals("1.0M") && Flips.compact(999_400).equals("999k") && Flips.compact(-999_960_000).equals("-1.0B") && Flips.compact(9_999).equals("9,999"), "rounds into the next unit");
 		check(loss.rows().getLast().loss() && loss.rows().getLast().value().equals("-950"), "the card says so too");
 		var unknown = sell(10, 99.9, 0); check(unknown.verdict() == Advice.Verdict.MOVE && unknown.rows().size() == 3, "without a known cost the card leaves the profit out");
 		check(sell(10, 101, 90).cost() == 0, "a better price costs nothing");

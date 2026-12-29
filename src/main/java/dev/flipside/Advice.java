@@ -55,7 +55,7 @@ record Advice(Verdict verdict, boolean buy, double hours, boolean longer, double
 	}
 
 	private String coins() {
-		return Terminal.compact(cost);
+		return Flips.compact(cost);
 	}
 
 	/** What is better, short enough for the popup. */
@@ -72,7 +72,7 @@ record Advice(Verdict verdict, boolean buy, double hours, boolean longer, double
 		return switch (verdict) {
 			case WAIT -> "Moving costs " + coins();
 			case MOVE -> "Waiting: " + time();
-			case OPEN -> profit <= 0 ? buy ? "No profit if moved" : "Moving loses " + Terminal.compact(-profit) : "Moving costs " + coins();
+			case OPEN -> profit <= 0 ? buy ? "No profit if moved" : "Moving loses " + Flips.compact(-profit) : "Moving costs " + coins();
 		};
 	}
 
@@ -80,8 +80,8 @@ record Advice(Verdict verdict, boolean buy, double hours, boolean longer, double
 
 	/** The numbers behind it, for the cards. */
 	java.util.List<Row> rows() {
-		var out = new java.util.ArrayList<>(java.util.List.of(new Row("Waiting", time(), false), new Row("Move to", Terminal.price(price), false), new Row("Moving costs", coins(), false)));
-		if (!Double.isNaN(profit)) out.add(new Row("Profit then", Terminal.signed(profit), profit < 0));
+		var out = new java.util.ArrayList<>(java.util.List.of(new Row("Waiting", time(), false), new Row("Move to", Flips.price(price), false), new Row("Moving costs", coins(), false)));
+		if (!Double.isNaN(profit)) out.add(new Row("Profit then", Flips.signed(profit), profit < 0));
 		return out;
 	}
 
