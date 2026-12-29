@@ -22,9 +22,7 @@ final class Graph extends Part {
 	private record Ranges(List<Data.Point> past, Forecast.Span span, double tax, Market.Price price, Forecast.Range forecast, Forecast.Range margin) {}
 
 	private Data.Range range = Data.Range.DAY;
-
 	private Drawn drawnCandles;
-
 	private Ranges ranges;
 	private List<String> notes = List.of(); // mayor notes, worked out once in a while
 	private String notesFor;

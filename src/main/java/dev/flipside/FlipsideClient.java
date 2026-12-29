@@ -762,7 +762,7 @@ public class FlipsideClient implements ClientModInitializer {
 	/** Opens the terminal with the tab from the settings. */
 	private static void openFirst() {
 		String tab = setting("firstTab").toLowerCase(Locale.ROOT);
-		Terminal.favorites = tab.equals("favorites");
+		FlipList.favorites = tab.equals("favorites");
 		show(tab.equals("npc") ? Kind.NPC : tab.equals("craft") ? Kind.CRAFT : Kind.FLIP, 0);
 	}
 

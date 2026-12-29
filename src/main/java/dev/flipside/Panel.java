@@ -156,7 +156,7 @@ final class Panel {
 		if (!known || live == null || !live.prices().containsKey(item)) return;
 		String name = Flips.shownName(item);
 		double paid = FlipsideClient.orders().ledger.paid(name);
-		Inflation.Check check = Terminal.check(live, item);
+		Inflation.Check check = FlipList.check(live, item);
 		boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
 		if (!place(client, screen, 164 + LINE + (paid > 0 ? LINE : 0) + (marked ? LINE : 0))) return;
 		g.pose().pushMatrix();
