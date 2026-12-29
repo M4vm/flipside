@@ -19,7 +19,7 @@ import static dev.flipside.Draw.*;
  * The only thing it ever sends to the server is one /bz command per click on an "open" button.
  */
 public class Terminal extends Screen {
-	private static final int TOP = Part.TOP, BOTTOM = Part.BOTTOM, LEFT = Part.LEFT, RIGHT = Part.RIGHT, ROWS = 12, SECOND = 10, PAD = Part.PAD, OUTBID = 45;
+	private static final int TOP = Part.TOP, BOTTOM = Part.BOTTOM, LEFT = Part.LEFT, RIGHT = Part.RIGHT, ROWS = 12, SECOND = 10, PAD = Part.PAD;
 	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
 
 	/** One of your prices, drawn as a line in the graph. */
@@ -31,7 +31,7 @@ public class Terminal extends Screen {
 	private Drawn drawnCandles;
 
 	final List<Part.Hit> hits = new ArrayList<>(); // what can be clicked in this frame
-	private FlipsideClient.Kind kind;
+	FlipsideClient.Kind kind;
 	private String selected;
 	private Data.Range range = Data.Range.DAY;
 	private int scroll;
@@ -42,7 +42,8 @@ public class Terminal extends Screen {
 	int mx, my; // the mouse, in the terminal's own units
 	final Icons icons = new Icons();
 	private final SettingsPage settingsPage = new SettingsPage(this);
-	private final MoneyPages money = new MoneyPages(this);
+	final MoneyPages money = new MoneyPages(this);
+	final Frame frame = new Frame(this);
 	private List<String> notes = List.of(); // mayor notes, worked out once in a while
 	private String notesFor;
 	private long notesAt;
@@ -52,17 +53,15 @@ public class Terminal extends Screen {
 	int vw, vh; // the size, in the terminal's own units
 	private int left, top; // and the place
 
+	private String asked; // what to do by hand if the last command fails
 	private static Terminal opened; // the terminal that sent the last /bz, to come back to if that fails
 	private static long openedAt;
 	static boolean favorites; // the list shows your favorites
-	private String asked, cookieNote; // what to do by hand if the last command fails, set once it failed for lack of a Booster Cookie
 	/** What is open in the middle. */
 	enum Page { GRAPH, PROFIT, STOCK }
 
-	private Page page;
+	Page page;
 	boolean settings; // the settings are open in place of the graph and the order book
-	private Orders.Order pointed; // the outbid order under the mouse, its card comes last
-	private int pointedY; // where that order is drawn, the card goes above it
 
 	public Terminal(FlipsideClient.Kind kind) {
 		this(kind, Page.GRAPH);
@@ -124,7 +123,7 @@ public class Terminal extends Screen {
 		my = (int) Math.floor(mouseY / mouseScaleY) - top;
 
 		hits.clear();
-		pointed = null;
+		frame.pointed = null;
 		g.pose().pushMatrix();
 		g.pose().scale(scale, scale);
 		g.pose().translate(left, top);
@@ -135,7 +134,7 @@ public class Terminal extends Screen {
 		FlipsideClient.scanIfMissing(kind);
 		if (!settings) FlipsideClient.scanIfChanged(kind);
 		if (selected == null && !entries.isEmpty()) selected = entries.getFirst().flip().id();
-		topBar(g);
+		frame.topBar(g);
 		scanner(g, entries, live);
 		if (settings) {
 			settingsPage.draw(g);
@@ -147,45 +146,10 @@ public class Terminal extends Screen {
 			}
 			side(g, entries, live);
 		}
-		bottomBar(g, live);
-		if (pointed != null) adviceCard(g, pointed);
-		toast(g);
+		frame.bottomBar(g, live);
+		if (frame.pointed != null) frame.adviceCard(g, frame.pointed);
+		frame.toast(g);
 		g.pose().popMatrix();
-	}
-
-	private void topBar(GuiGraphicsExtractor g) {
-		g.fill(0, 0, vw, TOP, BAR);
-		g.fill(0, TOP - 1, vw, TOP, LINE);
-		logo(g, PAD, 7);
-		text(g, "Flipside", PAD + 23, 12, TEXT);
-		int gearX = vw - PAD - 17;
-		icon(g, gearX, 7, 17, 17, GEAR, settings ? TEXT : 0, settings, () -> {
-			settings = !settings;
-			page = Page.GRAPH;
-			if (settings) FlipsideClient.settingsOpened();
-		});
-		// everything on one line with the buttons, from the right
-		int right = gearX - 6 - 48, y = 12;
-		pageButton(g, right, "Profit", Page.PROFIT);
-		right -= 51;
-		pageButton(g, right, "Stock", Page.STOCK);
-		right -= 16;
-		String limit = String.format(Locale.US, "%.1fB of 15B", FlipsideClient.orders().used() / 1e9);
-		textRight(g, limit, right, y, TEXT);
-		right -= this.font.width(limit) + 6;
-		textRight(g, "Daily limit", right, y, DIM);
-		right -= this.font.width("Daily limit") + 16;
-		textRight(g, FlipsideClient.purse(), right, y, GOLD);
-		textRight(g, "Purse", right - this.font.width(FlipsideClient.purse()) - 6, y, DIM);
-	}
-
-	/** Opens a page, or goes back to the graph if it is open. */
-	private void pageButton(GuiGraphicsExtractor g, int x, String label, Page to) {
-		chip(g, x, 7, 48, 17, label, page == to, () -> {
-			page = page == to ? Page.GRAPH : to;
-			money.removing = null;
-			settings = false;
-		});
 	}
 
 	void select(String id) {
@@ -222,9 +186,9 @@ public class Terminal extends Screen {
 		searchBar(g, PAD + 18, barY, LEFT - 1 - 2 * PAD - 18, barH);
 		// a line, then the 17 of the picture with the same space above and below. Lower on small windows
 		int first = TOP + (tight ? 39 : 48), row = Math.max(24, Math.min(28, (cardTop - 4 - first) / ROWS / 2 * 2)), pad = row / 2 - 8;
-		Orders.Order beaten = beaten(); // the list makes room for the popup
-		int visible = Math.max(1, (cardTop - (beaten == null ? 0 : OUTBID + 4) - first) / row);
-		if (beaten != null) outbid(g, beaten, PAD, cardTop - 4 - OUTBID, LEFT - 1 - 2 * PAD);
+		Orders.Order beaten = Frame.beaten(); // the list makes room for the popup
+		int visible = Math.max(1, (cardTop - (beaten == null ? 0 : Frame.OUTBID + 4) - first) / row);
+		if (beaten != null) frame.outbid(g, beaten, PAD, cardTop - 4 - Frame.OUTBID, LEFT - 1 - 2 * PAD);
 		election(g, PAD, cardTop, LEFT - 1 - 2 * PAD, electionH);
 		if (listing()) {
 			results(g, live, first, row, visible);
@@ -915,8 +879,8 @@ public class Terminal extends Screen {
 			String status = o.status();
 			boolean beaten = o.outbid && !o.filled;
 			if (beaten && over(x, ry, w, 13)) {
-				pointed = o;
-				pointedY = ry;
+				frame.pointed = o;
+				frame.pointedY = ry;
 			}
 			int statusX = x + w - this.font.width(status) - 4;
 			textRight(g, status, x + w, ry + 3 + half, o.expired ? GOLD : o.filled || beaten && over(statusX, ry, x + w - statusX, 13) ? TEXT : beaten ? GOLD : DIM);
@@ -1096,7 +1060,7 @@ public class Terminal extends Screen {
 	}
 
 	/** Closes the terminal and opens your bazaar orders with one command. */
-	private void openOrders() {
+	void openOrders() {
 		this.minecraft.gui.setScreen(null);
 		if (this.minecraft.player != null) send("managebazaarorders", "open Manage Orders");
 	}
@@ -1114,87 +1078,8 @@ public class Terminal extends Screen {
 		opened = null;
 		var client = net.minecraft.client.Minecraft.getInstance();
 		if (t == null || System.currentTimeMillis() - openedAt > 5000 || client.gui.screen() != null) return;
-		t.cookieNote = t.asked;
+		t.frame.cookieNote = t.asked;
 		client.gui.setScreen(t);
-	}
-
-	private void bottomBar(GuiGraphicsExtractor g, Data.Snapshot live) {
-		int y = vh - BOTTOM;
-		g.fill(0, y, vw, vh, BAR);
-		g.fill(0, y, vw, y + 1, LINE);
-		if (FlipsideClient.scanning()) icon(g, vw - PAD - 50, y + 3, 50, 15, DOTS, 0, false, () -> FlipsideClient.scan(kind));
-		else chip(g, vw - PAD - 50, y + 3, 50, 15, "Rescan", false, () -> FlipsideClient.scan(kind));
-		int right = vw - PAD - 60;
-		String[] info = {"History: sky.coflnet.com", live == null ? "Prices loading" : "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old",
-				"Tax " + plain(FlipsideClient.tax() * 100) + "%"};
-		for (String part : info) {
-			textRight(g, part, right, y + 7, DIM);
-			right -= this.font.width(part) + 12;
-		}
-		// your order slots, as inventory slots with the item in them
-		text(g, "Slots", PAD, y + 7, DIM);
-		int x = PAD + this.font.width("Slots") + 6, slots = FlipsideClient.slots(), step = Math.max(5, Math.min(16, (right - x) / slots));
-		List<Orders.Order> open = FlipsideClient.orders().open;
-		for (int i = 0; i < slots; i++) {
-			Orders.Order o = i < open.size() ? open.get(i) : null;
-			String id = o == null || live == null ? null : live.idByName().get(o.name);
-			int sx = x + i * step, size = step - 1, sy = y + 1 + (BOTTOM - 1 - size) / 2;
-			slot(g, sx, sy, size, id == null ? ItemStack.EMPTY : icons.of(id), o == null ? 0 : o.outbid && !o.filled ? GOLD : o.filled ? TEXT : 0xFF6B6F76);
-			if (id != null) hits.add(new Part.Hit(sx, sy, size, size, () -> select(id)));
-		}
-	}
-
-	private void toast(GuiGraphicsExtractor g) {
-		if (cookieNote != null) {
-			int x = LEFT + 16, y = vh - BOTTOM - 40, w = 270;
-			box(g, x, y, w, 33, RAISED, GOLD);
-			text(g, "This needs an active Booster Cookie", x + 8, y + 6, GOLD);
-			text(g, fit("At the Hub's Bazaar, " + cookieNote, w - 38), x + 8, y + 20, TEXT);
-			icon(g, x + w - 25, y + 8, 17, 17, CROSS, 0, false, () -> cookieNote = null);
-			return;
-		}
-	}
-
-	/** The order the outbid popup is about, or null. */
-	private static Orders.Order beaten() {
-		for (Orders.Order o : FlipsideClient.orders().open) if (o.outbid && o.alerted && !o.filled && !o.dismissed) return o;
-		return null;
-	}
-
-	private void outbid(GuiGraphicsExtractor g, Orders.Order o, int x, int y, int w) {
-		box(g, x, y, w, OUTBID, RAISED, GOLD);
-		text(g, fit("Outbid: " + o.name, w - 30), x + 8, y + 6, GOLD);
-		if (over(x, y, w, OUTBID)) {
-			pointed = o;
-			pointedY = y;
-		}
-		Advice advice = FlipsideClient.advice(o);
-		text(g, fit(advice != null ? advice.first() : o.ahead > 0 ? o.queue() : (o.buy ? "Buy order at " : "Sell offer at ") + price(o.price), w - 16), x + 8, y + 19, TEXT);
-		if (advice != null) text(g, fit(advice.second(), w - 62), x + 8, y + 32, DIM);
-		icon(g, x + w - 16, y + 3, 13, 13, CROSS, 0, false, () -> o.dismissed = true);
-		chip(g, x + w - 47, y + 29, 44, 13, "Orders", false, () -> {
-			o.dismissed = true;
-			openOrders();
-		});
-	}
-
-	/** The numbers behind "wait or move", above the order. */
-	private void adviceCard(GuiGraphicsExtractor g, Orders.Order o) {
-		Advice advice = FlipsideClient.advice(o);
-		if (advice == null) return;
-		List<Advice.Row> rows = new ArrayList<>(List.of(new Advice.Row(o.buy ? "Your buy order" : "Your sell offer", price(o.price), false),
-				new Advice.Row("Items ahead", number(o.ahead), false)));
-		rows.addAll(advice.rows());
-		int inner = this.font.width(advice.first());
-		for (Advice.Row r : rows) inner = Math.max(inner, this.font.width(r.label()) + 12 + this.font.width(r.value()));
-		int w = inner + 14, h = 25 + rows.size() * 11, x = Math.max(4, Math.min(mx + 8, vw - w - 4)), y = Math.max(TOP + 4, pointedY - h - 3);
-		box(g, x, y, w, h, BG, 0xFF5C6066);
-		text(g, advice.first(), x + 7, y + 7, GOLD);
-		for (int i = 0; i < rows.size(); i++) {
-			Advice.Row r = rows.get(i);
-			text(g, r.label(), x + 7, y + 20 + i * 11, DIM);
-			textRight(g, r.value(), x + w - 7, y + 20 + i * 11, r.loss() ? DOWN : TEXT);
-		}
 	}
 
 	@Override
