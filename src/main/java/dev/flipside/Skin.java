@@ -83,7 +83,7 @@ public final class Skin {
 			traded[i] = -1;
 			hidden[i] = stack.isEmpty() || name.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().endsWith("glass_pane");
 			if (hidden[i]) continue;
-			tone[i] = MenuLook.buys(name) ? Terminal.UP : MenuLook.sells(name) ? Terminal.GOLD : 0;
+			tone[i] = MenuLook.buys(name) ? Draw.UP : MenuLook.sells(name) ? Draw.GOLD : 0;
 			if (i % 9 == 0 && title.equals("Bazaar ➜ " + name)) chosen = i;
 			if (items) {
 				String id = Panel.shown(stack, live);
@@ -103,7 +103,7 @@ public final class Skin {
 		// co-op members' orders aren't followed, so nothing is known about their place
 		boolean outbid = listed.owner() == null && listed.traded() < listed.qty() && FlipsideClient.orders().open.stream().anyMatch(o -> o.outbid && !o.filled
 				&& o.buy == listed.buy() && o.qty == listed.qty() && o.name.equals(listed.name()) && Math.abs(o.price - listed.price()) < 0.06);
-		frame[i] = outbid || listed.expired() && listed.claimable() <= 0 ? Terminal.GOLD : listed.claimable() > 0 || listed.traded() >= listed.qty() ? CLAIM : 0;
+		frame[i] = outbid || listed.expired() && listed.claimable() <= 0 ? Draw.GOLD : listed.claimable() > 0 || listed.traded() >= listed.qty() ? CLAIM : 0;
 	}
 
 	private static String name(ItemStack stack) {
@@ -126,13 +126,13 @@ public final class Skin {
 	public static void background(GuiGraphicsExtractor g, List<Slot> slots, int x, int y, int w, int h) {
 		int split = y + h - INVENTORY;
 		if (look == MenuLook.GLASS) {
-			Terminal.round(g, x, y, w, h, 0x50FFFFFF);
-			Terminal.round(g, x + 1, y + 1, w - 2, h - 2, 0xB0121417);
+			Draw.round(g, x, y, w, h, 0x50FFFFFF);
+			Draw.round(g, x + 1, y + 1, w - 2, h - 2, 0xB0121417);
 			g.fill(x + 8, y + 15, x + w - 8, y + 16, 0x20FFFFFF);
 			g.fill(x + 8, split + 1, x + w - 8, split + 2, 0x20FFFFFF);
 		} else {
-			Terminal.box(g, x, y, w, h, Terminal.BG, Terminal.QUIET);
-			if (look == MenuLook.TERMINAL) g.fill(x + 1, split + 1, x + w - 1, split + 2, Terminal.LINE);
+			Draw.box(g, x, y, w, h, Draw.BG, Draw.QUIET);
+			if (look == MenuLook.TERMINAL) g.fill(x + 1, split + 1, x + w - 1, split + 2, Draw.LINE);
 		}
 		if (look == MenuLook.CARDS) {
 			// first all the edges, then what is inside, so slots that touch grow together
@@ -152,13 +152,13 @@ public final class Skin {
 		int tint = top ? tone[i] : 0, edge = top ? frame[i] : 0, accent = FlipsideClient.accent();
 		switch (look) {
 			case TERMINAL -> {
-				if (edge == 0) edge = open ? accent : tint == 0 ? 0 : Terminal.mix(Terminal.mix(Terminal.QUIET, tint), tint);
-				Terminal.slot(g, x, y, 18, ItemStack.EMPTY, edge);
+				if (edge == 0) edge = open ? accent : tint == 0 ? 0 : Draw.mix(Draw.mix(Draw.QUIET, tint), tint);
+				Draw.slot(g, x, y, 18, ItemStack.EMPTY, edge);
 				if (top) g.fill(x + 1, y + 1, x + 17, y + 17, 0xFF383C42); // light enough for dark items
 			}
 			case CARDS -> {
-				if (edge != 0) Terminal.box(g, x, y, 18, 18, 0xFF26282D, edge);
-				else if (open || tint != 0) Terminal.round(g, x, y, 18, 18, Terminal.mix(Terminal.RAISED, open ? accent : tint));
+				if (edge != 0) Draw.box(g, x, y, 18, 18, 0xFF26282D, edge);
+				else if (open || tint != 0) Draw.round(g, x, y, 18, 18, Draw.mix(Draw.RAISED, open ? accent : tint));
 			}
 			case GLASS -> {
 				g.fill(x + 1, y + 1, x + 17, y + 17, top ? 0x26FFFFFF : 0x10FFFFFF);
@@ -173,15 +173,15 @@ public final class Skin {
 
 	/** Both titles, at Minecraft's own places. */
 	public static void labels(GuiGraphicsExtractor g, Font font, Component title, int x, int y, Component inventory, int ix, int iy) {
-		g.text(font, title.getString().replaceAll("§.", ""), x, y, Terminal.TEXT, false);
-		g.text(font, inventory.getString(), ix, iy, Terminal.DIM, false);
+		g.text(font, title.getString().replaceAll("§.", ""), x, y, Draw.TEXT, false);
+		g.text(font, inventory.getString(), ix, iy, Draw.DIM, false);
 	}
 
 	/** What stands on top of the items: stars on favorites, and how much of an order has traded. */
 	public static void marks(GuiGraphicsExtractor g, List<Slot> slots) {
 		for (Slot s : slots) {
 			if (s.index >= hidden.length || hidden[s.index]) continue;
-			if (star[s.index]) Terminal.star(g, s.x + 10, s.y - 1, Terminal.GOLD);
+			if (star[s.index]) Draw.star(g, s.x + 10, s.y - 1, Draw.GOLD);
 			double done = traded[s.index];
 			if (done < 0) continue;
 			g.fill(s.x + 1, s.y + 13, s.x + 15, s.y + 15, 0xFF070808);

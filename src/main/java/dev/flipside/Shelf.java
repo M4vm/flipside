@@ -87,14 +87,14 @@ final class Shelf {
 		ph = rows * STEP - (STEP - SLOT) + 2 * PAD;
 		drawnAt = System.currentTimeMillis();
 
-		Terminal.box(g, px, py, pw, ph, Terminal.BG, Terminal.QUIET);
+		Draw.box(g, px, py, pw, ph, Draw.BG, Draw.QUIET);
 		String over = at(mouseX, mouseY);
 		cardY = py;
 		for (int i = 0; i < shown.size(); i++) {
 			String id = shown.get(i);
 			int x = px + PAD + i / rows * STEP, y = py + PAD + i % rows * STEP;
 			boolean here = id.equals(over);
-			Terminal.slot(g, x, y, SLOT, Panel.ICONS.of(id), id.equals(Panel.item()) ? FlipsideClient.accent() : here ? Terminal.DIM : 0);
+			Draw.slot(g, x, y, SLOT, Panel.ICONS.of(id), id.equals(Panel.item()) ? FlipsideClient.accent() : here ? Draw.DIM : 0);
 			if (here) cardY = y;
 		}
 	}
@@ -105,20 +105,20 @@ final class Shelf {
 		String name = Flips.shownName(id);
 		Orders.Quote quote = FlipsideClient.orders().quote(name, live.deep().get(id));
 		double each = quote.sell() * (1 - FlipsideClient.tax()) - quote.buy();
-		String[][] lines = {{"Buy order", Terminal.price(quote.buy())}, {"Sell offer", Terminal.price(quote.sell())},
-				{"Margin", Terminal.percent(each / quote.buy())}, {"Trades/h", Terminal.compact(Math.min(p.sellsPerHour(), p.buysPerHour()))}};
+		String[][] lines = {{"Buy order", Draw.price(quote.buy())}, {"Sell offer", Draw.price(quote.sell())},
+				{"Margin", Draw.percent(each / quote.buy())}, {"Trades/h", Draw.compact(Math.min(p.sellsPerHour(), p.buysPerHour()))}};
 		int inner = font.width(name);
 		for (String[] line : lines) inner = Math.max(inner, font.width(line[0]) + 10 + font.width(line[1]));
 		int w = inner + 14, h = 14 + 8 + lines.length * 11;
 		// next to the favorites, or on the menu if the window ends there
 		int x = px + pw + 4 + w <= width ? px + pw + 4 : px - 4 - w;
 		y = Math.max(4, Math.min(y, height - h - 4));
-		Terminal.box(g, x, y, w, h, Terminal.BG, Terminal.QUIET);
-		g.text(font, name, x + 7, y + 7, Terminal.TEXT, false);
+		Draw.box(g, x, y, w, h, Draw.BG, Draw.QUIET);
+		g.text(font, name, x + 7, y + 7, Draw.TEXT, false);
 		for (int i = 0; i < lines.length; i++) {
 			int ly = y + 18 + i * 11;
-			g.text(font, lines[i][0], x + 7, ly, Terminal.DIM, false);
-			g.text(font, lines[i][1], x + w - 7 - font.width(lines[i][1]), ly, i == 2 ? each >= 0 ? Terminal.UP : Terminal.DOWN : Terminal.TEXT, false);
+			g.text(font, lines[i][0], x + 7, ly, Draw.DIM, false);
+			g.text(font, lines[i][1], x + w - 7 - font.width(lines[i][1]), ly, i == 2 ? each >= 0 ? Draw.UP : Draw.DOWN : Draw.TEXT, false);
 		}
 	}
 

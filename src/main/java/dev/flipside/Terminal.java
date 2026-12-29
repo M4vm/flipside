@@ -12,16 +12,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import static dev.flipside.Draw.*;
+
 /**
  * The trading terminal. It draws in its own coordinate space so it looks the same at any GUI scale.
  * The only thing it ever sends to the server is one /bz command per click on an "open" button.
  */
 public class Terminal extends Screen {
-	// neutral surfaces. The accent (FlipsideClient.accent) is the main button and the selection, mint is rising prices, gold is coins and warnings, violet is the forecast and mayors
-	static final int BG = 0xFF121315, BAR = 0xFF0D0E0F, CARD = 0xFF191A1D, RAISED = 0xFF25272B, LINE = 0xFF26282C;
-	static final int TEXT = 0xFFE9EAEC, DIM = 0xFF9DA0A6, QUIET = 0xFF34373C;
-	private static final int OFF = 0xFF5C6066; // settings without an effect
-	static final int UP = 0xFF5EE6C1, DOWN = 0xFFFF7A85, GOLD = 0xFFFFCC66, VIOLET = 0xFFA996FF, BLUE = 0xFF62B5FF;
 	private static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, ROWS = 12, SECOND = 10, PAD = 8, OUTBID = 45;
 	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
 
@@ -56,7 +53,6 @@ public class Terminal extends Screen {
 	private static Terminal opened; // the terminal that sent the last /bz, to come back to if that fails
 	private static long openedAt;
 	static boolean favorites; // the list shows your favorites
-	private static final String[] STAR = {"...#...", "...#...", "#######", ".#####.", "..###..", ".##.##.", ".#...#."};
 	private String asked, cookieNote; // what to do by hand if the last command fails, set once it failed for lack of a Booster Cookie
 	/** What is open in the middle. */
 	enum Page { GRAPH, PROFIT, STOCK }
@@ -72,10 +68,6 @@ public class Terminal extends Screen {
 	private boolean off; // the setting being drawn has no effect right now, so it is grey and can't be clicked
 	private String asking, done = ""; // the reset that waits for a yes, and what the last one did
 	private static final String[] PAGES = {"Flips", "Coins", "Orders", "Look", "Reset"};
-	// odd sizes like the buttons and the letters (7 high), so that they can sit in the middle
-	private static final String[] GEAR = {"....###....", ".##.###.##.", ".#########.", "..#######..", "####...####", "####...####", "####...####",
-			"..#######..", ".#########.", ".##.###.##.", "....###...."};
-	private static final String[] CROSS = {"#...#", ".#.#.", "..#..", ".#.#.", "#...#"}, DOTS = {"#..#..#"};
 	private static final double[] HOURS = {0.5, 1, 2, 3, 4, 6, 8, 12, 24}, TRADES = {10, 25, 50, 100, 200, 500, 1000, 2000, 5000};
 	private static final double[] CAUTION = {0, 0.5, 1, 2, 3}, SPIKES = {2, 3, 5, 10}, TAXES = {0.01, 0.01125, 0.0125};
 	private static final double[] COINS = {1e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9, 2.5e9, 5e9, 1e10};
@@ -300,24 +292,9 @@ public class Terminal extends Screen {
 		return Data.RIVALS.rating(id, p, kind != FlipsideClient.Kind.CRAFT, kind != FlipsideClient.Kind.NPC);
 	}
 
-	/** Competition as one to three bars, 8x7. */
-	private static void bars(GuiGraphicsExtractor g, Rivals.Level level, int x, int y) {
-		for (int i = 0; i < 3; i++) g.fill(x + i * 3, y + 4 - i * 2, x + i * 3 + 2, y + 7, i > level.ordinal() ? QUIET : level == Rivals.Level.HIGH ? GOLD : DIM);
-	}
-
 	/** True if the list shows items to look up, not the results of a scan. */
 	private boolean listing() {
 		return searching() || favorites;
-	}
-
-	static void star(GuiGraphicsExtractor g, int x, int y, int color) {
-		glyph(g, STAR, x, y, color);
-	}
-
-	private static void glyph(GuiGraphicsExtractor g, String[] rows, int x, int y, int color) {
-		for (int r = 0; r < rows.length; r++) {
-			for (int c = 0; c < rows[r].length(); c++) if (rows[r].charAt(c) == '#') g.fill(x + c, y + r, x + c + 1, y + r + 1, color);
-		}
 	}
 
 	/** Makes an item a favorite or not. Must be added after the row it is in, so that it gets the click. */
@@ -460,14 +437,14 @@ public class Terminal extends Screen {
 	private void flipSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {
 		int row = heading(g, x, y, w, "Finding flips");
 		row = steps(g, x, row, w, "Time per flip", "The ranking counts what you can buy and sell within this time", "maxHours", HOURS, v -> plain(v) + " h");
-		row = steps(g, x, row, w, "Least trades per hour", "Items that trade less often than this are left out", "minHourly", TRADES, Terminal::number);
+		row = steps(g, x, row, w, "Least trades per hour", "Items that trade less often than this are left out", "minHourly", TRADES, Draw::number);
 		row = steps(g, x, row, w, "Caution", "Higher moves items with jumpy prices down the Flips list", "risk", CAUTION,
 				v -> v == 0 ? "Off" : v == 0.5 ? "Low" : v == 1 ? "Normal" : v == 2 ? "High" : v == 3 ? "Very high" : plain(v));
 		row = steps(g, x, row, w, "High prices", "Strict leaves out items that cost only a bit more than usual", "maxZ", SPIKES,
 				v -> v == 2 ? "Strict" : v == 3 ? "Normal" : v == 5 ? "Loose" : v == 10 ? "Very loose" : plain(v));
 
 		row = heading(g, x, row + 8, w, "Only show");
-		row = steps(g, x, row, w, "Flips in the list", "Scroll to see them all. With " + plain(FlipsideClient.amount("top")) + " the first scan takes about " + FlipsideClient.scanTime() + " s", "top", LISTED, Terminal::number);
+		row = steps(g, x, row, w, "Flips in the list", "Scroll to see them all. With " + plain(FlipsideClient.amount("top")) + " the first scan takes about " + FlipsideClient.scanTime() + " s", "top", LISTED, Draw::number);
 		row = steps(g, x, row, w, "Profit from", "What a flip has to earn with all your coins, as in its plan", "minProfit", PROFITS, v -> v == 0 ? "Any" : compact(v));
 		// the lowest price stays under the highest
 		double from = FlipsideClient.amount("minPrice"), to = FlipsideClient.amount("maxPrice");
@@ -495,7 +472,7 @@ public class Terminal extends Screen {
 		row = option(g, x, row, w, "Plan with", "Where the quantity comes from: your purse, or always the fixed amount", purse ? "Purse" : "Fixed amount", false,
 				() -> FlipsideClient.set("budget", purse ? "coins" : "purse"));
 		off = purse;
-		row = steps(g, x, row, w, "Fixed amount", purse ? "Only counts while the purse can't be read" : "The quantity is always for this many coins", "coins", COINS, Terminal::compact);
+		row = steps(g, x, row, w, "Fixed amount", purse ? "Only counts while the purse can't be read" : "The quantity is always for this many coins", "coins", COINS, Draw::compact);
 		off = !purse;
 		steps(g, x, row, w, "Keep back", purse ? "Coins in your purse that the quantity leaves alone" : "Only counts while you plan with your purse", "keep", KEEP,
 				v -> v == 0 ? "Nothing" : compact(v));
@@ -503,7 +480,7 @@ public class Terminal extends Screen {
 
 		row = heading(g, x2, y, w, "Your bazaar");
 		row = steps(g, x2, row, w, "Bazaar tax", "Without the mayor. Corrected by itself when your sell offers show another one", "tax", TAXES, v -> plain(v * 100) + "%");
-		steps(g, x2, row, w, "Order slots", "Only changes how many slots the terminal shows, not the plans", "slots", SLOTS, Terminal::number);
+		steps(g, x2, row, w, "Order slots", "Only changes how many slots the terminal shows, not the plans", "slots", SLOTS, Draw::number);
 	}
 
 	private void orderSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {
@@ -682,11 +659,6 @@ public class Terminal extends Screen {
 			}
 		}
 		return y + 18;
-	}
-
-	/** Without zeros at the end, as it is written to the config. */
-	private static String plain(double v) {
-		return java.math.BigDecimal.valueOf(v).setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
 	}
 
 	private void profitPage(GuiGraphicsExtractor g, Data.Snapshot live) {
@@ -1528,21 +1500,6 @@ public class Terminal extends Screen {
 		return y + 13;
 	}
 
-	/** A third of the way to white. */
-	static int lighter(int color) {
-		return mix(color, 0xFFFFFFFF);
-	}
-
-	/** A third of the way from one colour to another. */
-	static int mix(int from, int to) {
-		int out = 0xFF;
-		for (int shift = 16; shift >= 0; shift -= 8) {
-			int part = from >> shift & 0xFF;
-			out = out << 8 | part + ((to >> shift & 0xFF) - part) / 3;
-		}
-		return out;
-	}
-
 	private void openButton(GuiGraphicsExtractor g, int x, int y, int w, Runnable action) {
 		round(g, x, y, w, 17, over(x, y, w, 17) ? lighter(FlipsideClient.accent()) : FlipsideClient.accent());
 		label(g, "Open in bazaar", x, y, w, 17, 0xFF06110E);
@@ -1737,34 +1694,11 @@ public class Terminal extends Screen {
 		return this.font.plainSubstrByWidth(s, Math.max(0, width - this.font.width("..."))) + "...";
 	}
 
-	/** A rectangle with its corners cut off. */
-	static void round(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
-		g.fill(x + 2, y, x + w - 2, y + 1, color);
-		g.fill(x + 1, y + 1, x + w - 1, y + 2, color);
-		g.fill(x, y + 2, x + w, y + h - 2, color);
-		g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
-		g.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
-	}
-
-	static void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill, int border) {
-		round(g, x, y, w, h, border);
-		round(g, x + 1, y + 1, w - 2, h - 2, fill);
-	}
-
 	private void chip(GuiGraphicsExtractor g, int x, int y, int w, int h, String label, boolean on, Runnable action) {
 		boolean over = over(x, y, w, h);
 		box(g, x, y, w, h, on ? 0xFF33363C : over ? RAISED : CARD, on ? 0xFF5C6066 : QUIET);
 		label(g, label, x, y, w, h, on || over ? TEXT : DIM);
 		hits.add(new Hit(x, y, w, h, action));
-	}
-
-	/** The mod's icon, 17x17: the two i's of "flipside", one dot low to buy and one high to sell. Odd sizes, so it sits in the middle. */
-	private static void logo(GuiGraphicsExtractor g, int x, int y) {
-		box(g, x, y, 17, 17, 0xFF0F1012, QUIET);
-		g.fill(x + 4, y + 4, x + 7, y + 11, TEXT);
-		g.fill(x + 4, y + 12, x + 7, y + 15, FlipsideClient.accent());
-		g.fill(x + 10, y + 2, x + 13, y + 5, GOLD);
-		g.fill(x + 10, y + 6, x + 13, y + 13, TEXT);
 	}
 
 	/** A button with a picture. color 0 is the one that button texts have. */
@@ -1789,87 +1723,5 @@ public class Terminal extends Screen {
 
 	private boolean over(int x, int y, int w, int h) {
 		return mx >= x && mx < x + w && my >= y && my < y + h;
-	}
-
-	/** An inventory slot: dark on the top left, light on the bottom right. frame replaces that edge unless it is 0. */
-	static void slot(GuiGraphicsExtractor g, int x, int y, int size, ItemStack item, int frame) {
-		g.fill(x, y, x + size, y + size, frame != 0 ? frame : 0xFF070808);
-		if (frame == 0) {
-			g.fill(x + 1, y + size - 1, x + size, y + size, 0xFF3D4046);
-			g.fill(x + size - 1, y + 1, x + size, y + size, 0xFF3D4046);
-		}
-		g.fill(x + 1, y + 1, x + size - 1, y + size - 1, 0xFF1E2023);
-		if (item.isEmpty()) return;
-		float zoom = (size - 2) / 16f;
-		g.pose().pushMatrix();
-		g.pose().translate(x + 1, y + 1);
-		g.pose().scale(zoom, zoom);
-		g.fakeItem(item, 0, 0);
-		g.pose().popMatrix();
-	}
-
-	private static void line(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int color) {
-		int steps = Math.max(1, Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)));
-		for (int i = 0; i <= steps; i++) {
-			int x = x1 + (x2 - x1) * i / steps, y = y1 + (y2 - y1) * i / steps;
-			g.fill(x, y, x + 1, y + 2, color);
-		}
-	}
-
-	static void spark(GuiGraphicsExtractor g, List<Data.Point> points, int x, int y, int w, int h) {
-		if (points == null || points.size() < 2) return;
-		double low = Double.MAX_VALUE, high = 0;
-		for (Data.Point p : points) {
-			low = Math.min(low, p.price());
-			high = Math.max(high, p.price());
-		}
-		double span = Math.max(high - low, high * 0.005);
-		int color = Data.change(points) >= 0 ? UP : DOWN;
-		int lastX = 0, lastY = 0;
-		int n = Math.min(points.size(), w / 3);
-		for (int i = 0; i < n; i++) {
-			Data.Point p = points.get(i * (points.size() - 1) / Math.max(1, n - 1));
-			int px = x + i * w / Math.max(1, n - 1), py = y + h - 2 - (int) ((p.price() - low) / span * (h - 3));
-			if (i > 0) line(g, lastX, lastY, px, py, color);
-			lastX = px;
-			lastY = py;
-		}
-	}
-
-	static String number(double v) {
-		return Flips.number(v);
-	}
-
-	/** Always one decimal, so that prices line up. */
-	/** Margins far over 100% would run into the next column. */
-	static String percent(double v) {
-		return v >= 10 ? ">999%" : String.format(Locale.US, "%.1f%%", v * 100);
-	}
-
-	static String price(double v) {
-		return Flips.price(v);
-	}
-
-	static String compact(double v) {
-		return Flips.compact(v);
-	}
-
-	static String signed(double v) {
-		return Flips.signed(v);
-	}
-
-	/** Like compactPrice, without decimals that don't matter. */
-	private static String coins(double v) {
-		return compactPrice(Math.abs(v) >= 1000 ? Math.round(v) : v);
-	}
-
-	static String compactPrice(double v) {
-		return Math.abs(v) >= 1e5 ? compact(v) : number(Math.round(v * 10) / 10.0);
-	}
-
-	private static String age(long placedAt) {
-		if (placedAt <= 0) return "";
-		long minutes = Math.max(0, (System.currentTimeMillis() - placedAt) / 60_000);
-		return minutes < 60 ? minutes + "m" : minutes < 1440 ? minutes / 60 + "h" : minutes / 1440 + "d";
 	}
 }

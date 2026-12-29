@@ -28,7 +28,7 @@ final class Chat {
 	/** tax includes the mayor's part. */
 	static Component line(Orders.Event e, double tax) {
 		int side = e.buy() ? BUY : SELL;
-		if (e.name() == null) return Component.empty().append(text("Cancelled ", LABEL)).append(text("buy order", TEXT)).append(text("  " + Terminal.compact(e.coins()) + " back", QUIET));
+		if (e.name() == null) return Component.empty().append(text("Cancelled ", LABEL)).append(text("buy order", TEXT)).append(text("  " + Draw.compact(e.coins()) + " back", QUIET));
 		MutableComponent line = Component.empty().append(icon(e.name())), card = title(e.name());
 		String word = switch (e.what()) {
 			case PLACED -> e.buy() ? "Buying" : "Selling";
@@ -39,28 +39,28 @@ final class Chat {
 		boolean cancelled = e.what() == Orders.What.CANCELLED;
 		line.append(text(word + " ", cancelled ? LABEL : side)).append(text(String.format(Locale.US, "%,d ", e.qty()) + e.name(), TEXT));
 		if (cancelled) {
-			line.append(text(e.buy() ? "  " + Terminal.compact(e.coins()) + " back" : "  sell offer", QUIET));
+			line.append(text(e.buy() ? "  " + Draw.compact(e.coins()) + " back" : "  sell offer", QUIET));
 			row(card, "Cancelled", e.buy() ? "buy order" : "sell offer", TEXT);
 			row(card, "You got back", e.buy() ? whole(e.coins()) + " coins" : String.format(Locale.US, "%,d items", e.qty()), COINS);
 			return finish(line, card, e.name());
 		}
-		if (e.coins() > 0) line.append(text("  " + Terminal.compact(e.coins()), COINS));
-		if (e.each() > 0) row(card, "Price", Terminal.price(e.each()) + " each", TEXT);
+		if (e.coins() > 0) line.append(text("  " + Draw.compact(e.coins()), COINS));
+		if (e.each() > 0) row(card, "Price", Draw.price(e.each()) + " each", TEXT);
 		double gross = e.buy() ? e.coins() : e.coins() / (1 - tax);
 		if (!e.buy() && e.coins() > 0) row(card, "Tax", "-" + whole(gross - e.coins()), LOSS);
 		if (e.coins() > 0) row(card, e.buy() ? "Total" : e.what() == Orders.What.DONE ? "You got" : "You get", whole(e.coins()), COINS);
 		if (e.counted() > 0) {
 			// what was sold may be more than what is known to be bought
 			double profit = e.coins() * e.counted() / e.qty() - e.paid();
-			row(card, "Paid", Terminal.price(e.paid() / e.counted()) + " each", TEXT);
-			if (e.what() == Orders.What.DONE) line.append(bold("  " + Terminal.signed(profit), profit < 0 ? LOSS : BUY));
+			row(card, "Paid", Draw.price(e.paid() / e.counted()) + " each", TEXT);
+			if (e.what() == Orders.What.DONE) line.append(bold("  " + Draw.signed(profit), profit < 0 ? LOSS : BUY));
 			row(card, e.what() == Orders.What.DONE ? "Profit" : "Profit if it sells", (profit > 0 ? "+" : "") + whole(profit), profit < 0 ? LOSS : BUY);
 			if (e.counted() < e.qty()) row(card, "Counted", String.format(Locale.US, "%,d of %,d", e.counted(), e.qty()), LABEL);
 		} else if (!e.buy() && e.what() == Orders.What.DONE) {
 			row(card, "Profit", "unknown, not bought here", LABEL);
 		}
 		if (e.took() > 0) row(card, "Took", took(e.took()), TEXT);
-		if (e.what() == Orders.What.PLACED && e.each() > 0) line.append(text("  " + Terminal.compactPrice(e.each()) + " each", QUIET));
+		if (e.what() == Orders.What.PLACED && e.each() > 0) line.append(text("  " + Draw.compactPrice(e.each()) + " each", QUIET));
 		else if (e.took() > 0 && (e.buy() || e.what() == Orders.What.FILLED)) line.append(text("  in " + took(e.took()), QUIET));
 		if (e.what() == Orders.What.FILLED) line.append(orders());
 		return finish(line, card, e.name());
@@ -70,9 +70,9 @@ final class Chat {
 	static Component outbid(Orders.Order o, double best, Advice advice) {
 		MutableComponent line = Component.empty().append(icon(o.name)), card = title(o.name);
 		line.append(text("Outbid ", COINS)).append(text(String.format(Locale.US, "%,d ", o.qty) + o.name, TEXT))
-				.append(text("  " + (advice != null ? advice.line() : o.ahead > 0 ? o.queue() : "best is " + Terminal.compactPrice(best)), QUIET)).append(orders());
-		row(card, o.buy ? "Your buy order" : "Your sell offer", Terminal.price(o.price), TEXT);
-		row(card, "Best now", Terminal.price(best), COINS);
+				.append(text("  " + (advice != null ? advice.line() : o.ahead > 0 ? o.queue() : "best is " + Draw.compactPrice(best)), QUIET)).append(orders());
+		row(card, o.buy ? "Your buy order" : "Your sell offer", Draw.price(o.price), TEXT);
+		row(card, "Best now", Draw.price(best), COINS);
 		if (o.ahead > 0) row(card, "Before yours", String.format(Locale.US, "%,d", o.ahead), TEXT);
 		if (advice != null) {
 			for (Advice.Row r : advice.rows()) row(card, r.label(), r.value(), r.loss() ? LOSS : TEXT);

@@ -182,14 +182,14 @@ final class Panel {
 	}
 
 	private static void searches(GuiGraphicsExtractor g, Font font, List<String> last, int mx, int my) {
-		Terminal.box(g, px, py, pw, ph, Terminal.BG, Terminal.QUIET);
+		Draw.box(g, px, py, pw, ph, Draw.BG, Draw.QUIET);
 		int x = px + PAD, w = pw - 2 * PAD, y = py + PAD, h = 15;
-		g.text(font, "Last searches", x, y, Terminal.DIM, false);
+		g.text(font, "Last searches", x, y, Draw.DIM, false);
 		y += 12;
 		for (String search : last) {
 			boolean over = mx >= x && mx < x + w && my >= y && my < y + h;
-			Terminal.box(g, x, y, w, h, over ? Terminal.RAISED : Terminal.CARD, Terminal.QUIET);
-			g.text(font, fit(font, search, w - 10), x + 5, y + 4, Terminal.TEXT, false);
+			Draw.box(g, x, y, w, h, over ? Draw.RAISED : Draw.CARD, Draw.QUIET);
+			g.text(font, fit(font, search, w - 10), x + 5, y + 4, Draw.TEXT, false);
 			HITS.add(new Hit(x, y, w, h, () -> search(search, search)));
 			y += h + 2;
 		}
@@ -201,21 +201,21 @@ final class Panel {
 		Orders.Quote quote = FlipsideClient.orders().quote(name, live.deep().get(item));
 		List<Data.Point> day = Data.current(item, Data.Range.DAY, true);
 
-		Terminal.box(g, px, py, pw, ph, Terminal.BG, Terminal.QUIET);
+		Draw.box(g, px, py, pw, ph, Draw.BG, Draw.QUIET);
 		int x = px + PAD, right = px + pw - PAD, y = py + PAD;
-		Terminal.slot(g, x, y, 18, ICONS.of(item), 0);
-		g.text(font, fit(font, name, right - x - 35), x + 23, y + 1, Terminal.TEXT, false);
+		Draw.slot(g, x, y, 18, ICONS.of(item), 0);
+		g.text(font, fit(font, name, right - x - 35), x + 23, y + 1, Draw.TEXT, false);
 		String id = item;
 		boolean onStar = mx >= right - 9 && mx < right + 2 && my >= y - 1 && my < y + 10;
-		Terminal.star(g, right - 7, y + 1, FlipsideClient.favorite(id) ? Terminal.GOLD : onStar ? Terminal.TEXT : Terminal.QUIET);
+		Draw.star(g, right - 7, y + 1, FlipsideClient.favorite(id) ? Draw.GOLD : onStar ? Draw.TEXT : Draw.QUIET);
 		HITS.add(new Hit(right - 9, y - 1, 11, 11, () -> FlipsideClient.toggleFavorite(id)));
 		if (day != null && !day.isEmpty()) {
 			double change = Data.change(day);
 			String shown = String.format(java.util.Locale.US, "%+.1f%% 1D", change * 100);
-			g.text(font, shown, x + 23, y + 11, change >= 0 ? Terminal.UP : Terminal.DOWN, false);
-			if (right - x - 27 - font.width(shown) >= 24) Terminal.spark(g, day, x + 27 + font.width(shown), y + 9, Math.min(40, right - x - 27 - font.width(shown)), 10);
+			g.text(font, shown, x + 23, y + 11, change >= 0 ? Draw.UP : Draw.DOWN, false);
+			if (right - x - 27 - font.width(shown) >= 24) Draw.spark(g, day, x + 27 + font.width(shown), y + 9, Math.min(40, right - x - 27 - font.width(shown)), 10);
 		} else {
-			g.text(font, day == null ? "Loading" : "No history", x + 23, y + 11, Terminal.DIM, false);
+			g.text(font, day == null ? "Loading" : "No history", x + 23, y + 11, Draw.DIM, false);
 		}
 		y += 24;
 		int room = right - x - COPY - 3;
@@ -223,49 +223,49 @@ final class Panel {
 		row(g, font, x, y + ROW, right, quote.ownSell() ? "Your sell offer" : "Sell offer", price(font, quote.sell(), room), Flips.plain(quote.sell()), title.equals(SELL), mx, my);
 		boolean ingredient = item.equals(plannedItem);
 		int amount = ingredient ? planned : Math.min(Flips.MAX_ORDER, now.affordable(quote.buy()));
-		row(g, font, x, y + 2 * ROW, right, ingredient ? "For " + plannedFor : FlipsideClient.usesPurse() ? "Amount" : "Amount for " + Terminal.compact(now.coins()),
-				amount < 1 ? "Too few coins" : Terminal.number(amount) + "x", amount < 1 ? null : String.valueOf(amount), title.equals(AMOUNT), mx, my);
+		row(g, font, x, y + 2 * ROW, right, ingredient ? "For " + plannedFor : FlipsideClient.usesPurse() ? "Amount" : "Amount for " + Draw.compact(now.coins()),
+				amount < 1 ? "Too few coins" : Draw.number(amount) + "x", amount < 1 ? null : String.valueOf(amount), title.equals(AMOUNT), mx, my);
 		y += 3 * ROW + 1;
-		g.fill(x, y, right, y + 1, Terminal.LINE);
+		g.fill(x, y, right, y + 1, Draw.LINE);
 		y += 6;
 		double each = quote.sell() * (1 - FlipsideClient.tax()) - quote.buy();
-		String profit = (each >= 0 ? "+" : "") + Terminal.compactPrice(each);
-		y = pair(g, font, x, y, right, font.width("Profit each" + profit) + 4 <= right - x ? "Profit each" : "Profit", profit, each >= 0 ? Terminal.UP : Terminal.DOWN);
-		y = pair(g, font, x, y, right, "Margin", Terminal.percent(each / quote.buy()), Terminal.TEXT);
-		if (paid > 0) y = pair(g, font, x, y, right, "You paid", Terminal.compactPrice(paid), Terminal.TEXT);
+		String profit = (each >= 0 ? "+" : "") + Draw.compactPrice(each);
+		y = pair(g, font, x, y, right, font.width("Profit each" + profit) + 4 <= right - x ? "Profit each" : "Profit", profit, each >= 0 ? Draw.UP : Draw.DOWN);
+		y = pair(g, font, x, y, right, "Margin", Draw.percent(each / quote.buy()), Draw.TEXT);
+		if (paid > 0) y = pair(g, font, x, y, right, "You paid", Draw.compactPrice(paid), Draw.TEXT);
 		// the middle of the last 3 days
-		y = pair(g, font, x, y, right, "Usual price", check == null ? "-" : Terminal.compactPrice(check.normal()), Terminal.TEXT);
-		if (mark != null) y = pair(g, font, x, y, right, mark.level() == Inflation.Level.INFLATED ? "Possibly inflated" : "Wide gap", "", Terminal.GOLD);
-		y = pair(g, font, x, y, right, "Trades/h", Terminal.compact(Math.min(p.sellsPerHour(), p.buysPerHour())), Terminal.TEXT);
+		y = pair(g, font, x, y, right, "Usual price", check == null ? "-" : Draw.compactPrice(check.normal()), Draw.TEXT);
+		if (mark != null) y = pair(g, font, x, y, right, mark.level() == Inflation.Level.INFLATED ? "Possibly inflated" : "Wide gap", "", Draw.GOLD);
+		y = pair(g, font, x, y, right, "Trades/h", Draw.compact(Math.min(p.sellsPerHour(), p.buysPerHour())), Draw.TEXT);
 		Rivals.Level rivals = Data.RIVALS.rating(item, p, true, true).level();
-		y = pair(g, font, x, y, right, "Competition", rivals.label, rivals == Rivals.Level.HIGH ? Terminal.GOLD : Terminal.TEXT);
-		g.text(font, "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old", x, y, Terminal.DIM, false);
+		y = pair(g, font, x, y, right, "Competition", rivals.label, rivals == Rivals.Level.HIGH ? Draw.GOLD : Draw.TEXT);
+		g.text(font, "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old", x, y, Draw.DIM, false);
 	}
 
 	/** A number with a button that copies it. wanted: it is what this step of the menu asks for. */
 	private static void row(GuiGraphicsExtractor g, Font font, int x, int y, int right, String label, String value, String copies, boolean wanted, int mx, int my) {
 		int width = right - x - COPY - 3, bx = right - COPY, by = y + 2, h = 15;
-		g.text(font, fit(font, label, width), x, y, Terminal.DIM, false);
-		g.text(font, value, x, y + 10, Terminal.TEXT, false);
+		g.text(font, fit(font, label, width), x, y, Draw.DIM, false);
+		g.text(font, value, x, y + 10, Draw.TEXT, false);
 		if (copies == null) return;
 		boolean over = mx >= bx && mx < right && my >= by && my < by + h, done = copies.equals(copied) && System.currentTimeMillis() - copiedAt < 1500;
 		int accent = FlipsideClient.accent();
-		if (wanted) Terminal.round(g, bx, by, COPY, h, over ? Terminal.lighter(accent) : accent);
-		else Terminal.box(g, bx, by, COPY, h, over ? Terminal.RAISED : Terminal.CARD, Terminal.QUIET);
+		if (wanted) Draw.round(g, bx, by, COPY, h, over ? Draw.lighter(accent) : accent);
+		else Draw.box(g, bx, by, COPY, h, over ? Draw.RAISED : Draw.CARD, Draw.QUIET);
 		String text = done ? "Copied" : "Copy";
 		// each letter ends with an empty column
 		float space = (COPY - font.width(text) + 1) / 2f;
 		g.pose().pushMatrix();
 		g.pose().translate(whole(space), 0);
-		g.text(font, text, bx, by + 4, wanted ? 0xFF06110E : over || done ? Terminal.TEXT : Terminal.DIM, false);
+		g.text(font, text, bx, by + 4, wanted ? 0xFF06110E : over || done ? Draw.TEXT : Draw.DIM, false);
 		g.pose().popMatrix();
 		HITS.add(new Hit(bx, by, COPY, h, () -> copy(copies)));
 	}
 
 	/** The whole price, or a short one if the button is in the way. The button copies the whole one either way. */
 	private static String price(Font font, double price, int width) {
-		String whole = Terminal.price(price);
-		return font.width(whole) <= width ? whole : Terminal.compactPrice(price);
+		String whole = Draw.price(price);
+		return font.width(whole) <= width ? whole : Draw.compactPrice(price);
 	}
 
 	/** Half units only if they are whole real pixels. */
@@ -275,7 +275,7 @@ final class Panel {
 	}
 
 	private static int pair(GuiGraphicsExtractor g, Font font, int x, int y, int right, String label, String value, int color) {
-		g.text(font, label, x, y, color == Terminal.GOLD ? color : Terminal.DIM, false);
+		g.text(font, label, x, y, color == Draw.GOLD ? color : Draw.DIM, false);
 		g.text(font, value, right - font.width(value), y, color, false);
 		return y + LINE;
 	}
