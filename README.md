@@ -11,7 +11,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 
 [Download](https://github.com/M4vm/flipside/releases/latest) · [Install](#install) · [How to use](#how-to-use) · [Settings](#settings) · [Report a problem](https://github.com/M4vm/flipside/issues)
 
-<img src="docs/images/terminal.png" alt="The Flipside terminal: ranked flips on the left, the price graph in the middle, the order book and plan on the right" width="900">
+<img src="docs/images/terminal.png" alt="The Flipside terminal: ranked flips on the left, the price graph and the plan of the open item on the right" width="900">
 
 </div>
 
@@ -30,7 +30,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Warns about prices that look inflated and margins that are unusually wide
 
 **Understand the price**
-- Graphs of the sell offer and buy order price for 1 hour, 1 day, 1 week and 1 month, with the margin after tax below
+- Graphs of the sell offer and buy order price for 1 hour, 1 day, 1 week and 1 month, and one for the margin after tax
 - An 80% price range for the next hour or the next 24 hours, fitted and tested on past prices of over 100 items
 - Shows how an item usually moves under the current mayor, when past terms show a clear pattern
 
@@ -45,6 +45,7 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Tells you with a sound when you are outbid, and whether it is better to wait or to move the order: how long waiting takes and what moving costs
 - Shows your orders on screen while you play
 - Tracks your real profit after tax, per day and per item
+- Keeps orders, stock and profit apart for each of your SkyBlock profiles, and changes by itself when you switch
 - Lists what you bought and still have: what you paid, what it is worth now, and what is not on sale yet
 - Learns how fast your own orders fill and uses that for its estimates
 
@@ -77,7 +78,7 @@ The mod runs only on Minecraft 26.2 and needs Java 25. Opening items with `/bz` 
 
 Press **B** on SkyBlock, or type `/flips`. You can change the key under *Options > Controls > Key Binds > Flipside*.
 
-1. Pick a flip on the left. The box on the bottom right shows the prices, quantity, fill time, profit and competition.
+1. Pick a flip on the left. The box below the graph shows the prices, quantity, fill time, profit and competition.
 2. Click **Open in bazaar**. The mod searches for the item and frames it in the results. You click it and place the order yourself.
    The panel on the left has copy buttons for the price and the amount. The one the menu asks for is highlighted.
 3. If you get outbid, click **Orders** in the popup or the chat line to open your bazaar orders.
@@ -121,10 +122,11 @@ Press **E** or **Esc** to close the terminal.
 | Three small bars, **Outbid** | The competition: how often someone beats the best price. Low is less than 15 times an hour, high (gold) is 40 or more. It starts as a guess from the coins that trade and gets better during the first 5 minutes the terminal is open |
 | **Better wait, Better move** | For an outbid order. Moving means cancelling it and placing it again at the best price. It compares what that costs with what your coins could earn while you wait. The time is when about half of such orders are first again. Point at the order for the numbers |
 | **2nd** | Only your own other order is better, so you are not outbid |
-| Gold or white frame on a slot | Outbid, or ready to claim |
+| Gold or white dot at **My orders** | An order is outbid or expired, or one is ready to claim |
 
-- The button next to `+1H` and `+24H` changes how the range is drawn: `Bar`, `Brackets`, `Lines` or `Shaded`.
-- `On screen` hides or shows the order list in the top left corner while you play.
+- Point at a flip in the list for its competition, small graph, price change and star, at a gold warning next to the price for the reasons, and at the mayor for the election votes.
+- `Next 24 h` above the graph switches to the next hour, and then turns the range off. *Settings > Look* changes how it is drawn: `Bar`, `Brackets`, `Lines` or `Shaded`.
+- `On screen` in *My orders* hides or shows the order list in the top left corner while you play.
 - Some icons only look right while Hypixel's resource pack is loaded.
 
 </details>
@@ -161,7 +163,7 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 | `bazaarLook` | `terminal` | The look of the bazaar's menus: `terminal`, `cards`, `glass` or `minecraft` (the normal chest) |
 | `accent` | `mint` | `mint`, `blue`, `purple`, `orange`, `pink` or `white` |
 
-Your orders are saved in `config/flipside-state.json` and your profits in `config/flipside-profit.json`.
+Your orders and profits are saved in `config/flipside-profiles`, with one file each per SkyBlock profile. `flipside-state.json` and `flipside-profit.json` in `config` are from before 0.19.0 or from before you first joined SkyBlock.
 
 Price history and the item list are kept in the `flipside-cache` folder next to `config`, so the terminal loads faster. Old files are deleted automatically. *Settings > Reset > Delete cache* deletes all of them.
 
@@ -169,7 +171,7 @@ Price history and the item list are kept in the `flipside-cache` folder next to 
 
 - This is an early release. The parts that read chat and the orders menu were mostly tested with recorded and made-up messages, so please [report](https://github.com/M4vm/flipside/issues) anything that looks wrong.
 - Profit only counts items that you both bought and sold on the bazaar while the mod was running.
-- Orders are not kept apart per SkyBlock profile. Opening the orders menu on another profile replaces the list.
+- Only the orders of the profile you are playing on are watched. The others wait until you switch back.
 - Craft flips don't check whether you have unlocked the recipe.
 - NPC and craft flips rank lower the more items you have to carry, craft or combine. How long that takes is an estimate.
 - The mod loads prices from the Hypixel API and SkyCofl. It only asks for items by their id and never sends your name, purse or orders.

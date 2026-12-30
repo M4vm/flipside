@@ -13,6 +13,7 @@ public class AllTests {
 		ForecastTest.main(args);
 		LookTest.main(args);
 		LedgerTest.main(args);
+		ProfilesTest.main(args);
 		CacheTest.main(args);
 		SearchesTest.main(args);
 		MenuLookTest.main(args);

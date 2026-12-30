@@ -45,6 +45,16 @@ final class Market {
 
 	record Craft(Flips.Flip flip, Recipe recipe) {}
 
+	/** True on the last day of an election. */
+	static boolean voting(long now) {
+		return !election.candidates().isEmpty() && lastDay(now);
+	}
+
+	/** The next mayor takes office within a day. */
+	static boolean lastDay(long now) {
+		return YEAR - Math.floorMod(now - EPOCH - TERM_OFFSET, YEAR) <= 86_400;
+	}
+
 	record Candidate(String name, double share, Set<String> perks) {}
 
 	record Election(double taxMultiplier, Candidate leader, String mayor, String minister, List<Candidate> candidates) {}

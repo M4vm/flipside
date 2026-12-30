@@ -57,6 +57,8 @@ public class MarketTest {
 		orders.save(file);
 		var again = new Orders(); again.load(file);
 		check(again.open.size() == 1 && again.used() == 100, "persist");
+		long office = Market.EPOCH + 5L * Market.YEAR + Market.TERM_OFFSET;
+		check(Market.lastDay(office - 1) && Market.lastDay(office - 86_400) && !Market.lastDay(office - 86_401) && !Market.lastDay(office), "votes only stay open on the last day");
 		System.out.println("all market tests passed");
 	}
 }

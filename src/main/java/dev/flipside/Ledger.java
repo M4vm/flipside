@@ -219,6 +219,17 @@ final class Ledger {
 		Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
 	}
 
+	/** Forgets everything and loads this file, for another profile. keepFills: the fill speeds stay, what they say counts for all profiles. */
+	void change(Path file, boolean keepFills) throws IOException {
+		List<Fill> fills = state.fills;
+		state = new State();
+		try {
+			load(file);
+		} finally {
+			if (keepFills) state.fills = fills;
+		}
+	}
+
 	void load(Path file) throws IOException {
 		if (!Files.exists(file)) return;
 		State read = new Gson().fromJson(Files.readString(file), State.class);

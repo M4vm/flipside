@@ -8,115 +8,110 @@ import java.util.Locale;
 
 import static dev.flipside.Draw.*;
 
-/** The right column with the order book and the plan for the item that is open, and your open orders under the graph. */
+/** The plan for the item that is open, its order book, and your open orders. */
 final class PlanCard extends Part {
+	int orderScroll;
+
 	PlanCard(Terminal terminal) {
 		super(terminal);
 	}
 
-	void side(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live) {
-		int left = terminal.vw - RIGHT, x = left + 1 + PAD, w = RIGHT - 1 - 2 * PAD, top = TOP;
-		g.fill(left, top, left + 1, terminal.vh - BOTTOM, LINE);
-		text(g, "Order book", x, top + 8, DIM);
-		textRight(g, "Amount", x + w, top + 8, DIM);
-		if (terminal.selected == null || live == null || !live.books().containsKey(terminal.selected)) {
-			text(g, live == null ? "Loading" : "-", x, top + 20, DIM);
-			return;
-		}
-		Data.Book book = live.books().get(terminal.selected);
-		long most = 1;
-		for (Data.Level l : book.asks()) most = Math.max(most, l.amount());
-		for (Data.Level l : book.bids()) most = Math.max(most, l.amount());
-		int y = top + 20;
-		for (int i = 4; i >= 0; i--, y += 11) {
-			if (i < book.asks().size()) level(g, book.asks().get(i), most, x, y, w, 0xFF3A2226);
-		}
-		Market.Price p = live.prices().get(terminal.selected);
-		text(g, "Spread", x, y + 4, DIM);
-		textRight(g, price(p.ask() - p.bid()), x + w, y + 4, DIM);
-		y += 17;
-		for (int i = 0; i < 5; i++, y += 11) {
-			if (i < book.bids().size()) level(g, book.bids().get(i), most, x, y, w, 0xFF1C332D);
-		}
-		plan(g, entries, live, x, y + 3, w);
-	}
-
-	private void level(GuiGraphicsExtractor g, Data.Level level, long most, int x, int y, int w, int depth) {
-		g.fill(x + w - (int) (w * 0.6 * level.amount() / most), y, x + w, y + 9, depth);
-		text(g, price(level.price()), x, y + 1, TEXT);
-		textRight(g, number(level.amount()), x + w, y + 1, TEXT);
-	}
-
-	private void plan(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live, int x, int y, int w) {
-		FlipsideClient.Entry entry = entries.stream().filter(e -> e.flip().id().equals(terminal.selected)).findFirst().orElse(null);
-		int bottom = terminal.vh - BOTTOM - PAD;
-		List<String> extra = entry == null ? List.of() : steps(entry);
-		int ingredients = entry == null ? 0 : Math.min(3, entry.ingredients().size());
+	/** The plan for the item that is open, as a strip at the bottom. Returns where it starts. */
+	int plan(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live, int x, int w) {
+		int bottom = terminal.vh - PAD;
 		// an item from the search or the favorites is worked out here, with live prices
+		Market.Price p = live == null || terminal.selected == null ? null : live.prices().get(terminal.selected);
+		if (p == null) return bottom + PAD;
+		FlipsideClient.Entry entry = entries.stream().filter(e -> e.flip().id().equals(terminal.selected)).findFirst().orElse(null);
 		Flips.Settings now = FlipsideClient.planning();
-		Market.Price p = live.prices().get(terminal.selected);
 		Flips.Flip f = entry != null ? entry.flip() : Flips.plan(terminal.selected, p, now.anyTime());
 		FlipsideClient.Kind kind = entry == null ? FlipsideClient.Kind.FLIP : entry.kind();
-		double buyAt = kind == FlipsideClient.Kind.CRAFT ? f.buyAt() : p.bid() + 0.1;
+		double buyAt = kind == FlipsideClient.Kind.CRAFT ? f.buyAt() : p.bid() + 0.1, sellAt = kind == FlipsideClient.Kind.NPC ? f.sellAt() : p.ask() - 0.1;
+		double each = f == null ? flipProfit(p) : kind == FlipsideClient.Kind.NPC ? sellAt - buyAt : sellAt * (1 - FlipsideClient.tax()) - buyAt;
 		int qty = f == null ? 0 : quantity(entry, f, buyAt);
 		double kept = FlipsideClient.keptBack();
 		String few = kept > 0 ? "Too few, " + compact(kept) + " is kept back" : "Not enough coins for one";
-		String note = f == null ? "" : qty < 1 ? few
+		String note = f == null ? each <= 0 ? "No profit right now" : now.affordable(buyAt) < 1 ? few : "No trades this week"
+				: qty < 1 ? few
 				: qty + batch(entry) > f.most() ? kind == FlipsideClient.Kind.NPC ? "Most the NPC buys in a day" : "Most that fits in one order"
 				: FlipsideClient.usesPurse() ? kept > 0 ? compact(kept) + " is kept back" : "" : "For " + compact(now.coins()) + " coins, not your purse";
-		int height = Math.min(bottom - y, 115 + (note.isEmpty() ? 0 : 11) + (ingredients + extra.size()) * 11);
-		y = bottom - height;
+		List<Market.Need> needs = entry == null ? List.of() : entry.ingredients().subList(0, Math.min(3, entry.ingredients().size()));
+		List<String> steps = entry == null ? List.of() : steps(entry);
+		int height = 49 + (needs.isEmpty() ? 0 : 13) + (steps.isEmpty() ? 0 : 13), y = bottom - height, buttonW = 104;
 		box(g, x, y, w, height, CARD, LINE);
-		boolean hidden = FlipsideClient.hidden(terminal.selected);
-		String hide = hidden ? "Show in flips" : "Hide from flips", id = terminal.selected;
-		int hideW = this.font.width(hide) + 9;
-		chip(g, x + w - hideW, y - 17, hideW, 13, hide, false, () -> FlipsideClient.toggleHidden(id));
+
+		int column = (w - 16 - buttonW - 8) / 5, at = x + 8;
+		stat(g, at, y, column, kind == FlipsideClient.Kind.CRAFT ? "Inputs, each" : "Buy order", price(buyAt), buyAt, TEXT);
+		stat(g, at += column, y, column, kind == FlipsideClient.Kind.NPC ? "Sell to NPC" : "Sell offer", price(sellAt), sellAt, TEXT);
 		if (f == null) {
-			double each = flipProfit(p);
-			int row = pair(g, x, y + 8, w, "Buy order", price(p.bid() + 0.1), TEXT);
-			row = pair(g, x, row, w, "Sell offer", price(p.ask() - 0.1), TEXT);
-			row = pair(g, x, row, w, "Profit each", (each >= 0 ? "+" : "") + compactPrice(each), each >= 0 ? UP : DOWN);
-			row = competition(g, x, row, w, p, kind);
-			text(g, each <= 0 ? "No profit right now" : now.affordable(buyAt) < 1 ? few : "No trades this week", x + 8, row, DIM);
-			openButton(g, x + 4, bottom - 21, w - 8, () -> terminal.open(Flips.shownName(terminal.selected), null));
-			return;
+			stat(g, at + column, y, column, "Profit each", (each >= 0 ? "+" : "") + compactPrice(each), 0, each >= 0 ? UP : DOWN);
+		} else {
+			stat(g, at += column, y, column, "Quantity", number(qty), qty, TEXT);
+			stat(g, at += column, y, column, "Est. time", hours(f.hours() / f.qty() * qty), 0, TEXT);
+			stat(g, at + column, y, column, "Est. profit", (each >= 0 ? "+" : "") + compact(each * qty), 0, each >= 0 ? UP : DOWN);
 		}
-		double sellAt = kind == FlipsideClient.Kind.NPC ? f.sellAt() : p.ask() - 0.1;
-		double each = kind == FlipsideClient.Kind.NPC ? sellAt - buyAt : sellAt * (1 - FlipsideClient.tax()) - buyAt;
-		int row = y + 8;
-		row = pair(g, x, row, w, kind == FlipsideClient.Kind.CRAFT ? "Inputs, each" : "Buy order", price(buyAt), TEXT);
-		row = pair(g, x, row, w, kind == FlipsideClient.Kind.NPC ? "Sell to NPC" : "Sell offer", price(sellAt), TEXT);
-		row = pair(g, x, row, w, "Quantity", number(qty), TEXT);
-		row = pair(g, x, row, w, "Est. fill time", hours(f.hours() / f.qty() * qty), TEXT);
-		row = pair(g, x, row, w, "Est. profit", (each >= 0 ? "+" : "") + compact(each * qty), each >= 0 ? UP : DOWN);
-		row = competition(g, x, row, w, p, kind);
-		if (!note.isEmpty()) {
-			text(g, fit(note, w - 16), x + 8, row - 1, DIM);
-			row += 11;
-		}
-		for (int i = 0; i < ingredients; i++) {
-			Market.Need need = entry.ingredients().get(i);
+		openButton(g, x + w - 8 - buttonW, y + 9, buttonW, () -> terminal.open(entry == null ? Flips.shownName(terminal.selected) : entry.name(), entry));
+
+		// how often the best price gets beaten, and what limits the quantity
+		int row = y + 34;
+		Rivals.Rating rating = rivals(terminal.selected, p, kind);
+		bars(g, rating.level(), x + 8, row);
+		String outbid = "Outbid " + rating.every();
+		text(g, outbid, x + 20, row, rating.level() == Rivals.Level.HIGH ? GOLD : DIM);
+		int noteX = x + 20 + this.font.width(outbid) + 14;
+		text(g, fit(note, x + w - 8 - noteX), noteX, row, DIM);
+		row += 13;
+		int needW = needs.isEmpty() ? 0 : (w - 16) / needs.size(), needX = x + 8;
+		for (Market.Need need : needs) {
 			String name = Flips.shownName(need.id());
-			int amount = (int) Math.min(Flips.MAX_ORDER, Math.round((double) need.qty() / f.qty() * qty));
-			text(g, fit(number((double) need.qty() / f.qty() * qty) + "x " + name + " >", w - 16), x + 8, row, over(x, row - 1, w, 11) ? TEXT : DIM);
-			hits.add(new Hit(x, row - 1, w, 11, () -> {
+			double wanted = (double) need.qty() / f.qty() * qty;
+			int amount = (int) Math.min(Flips.MAX_ORDER, Math.round(wanted));
+			String shown = fit(number(wanted) + "x " + name, needW - 14) + " >";
+			int shownW = this.font.width(shown);
+			text(g, shown, needX, row, over(needX - 3, row - 3, shownW + 6, 13) ? TEXT : DIM);
+			hits.add(new Hit(needX - 3, row - 3, shownW + 6, 13, () -> {
 				if (amount > 0) Panel.plan(need.id(), amount, entry.name());
 				terminal.open(name, entry);
 			}));
-			row += 11;
+			needX += needW;
 		}
-		for (String step : extra) {
-			text(g, fit(step, w - 16), x + 8, row, DIM);
-			row += 11;
-		}
-		openButton(g, x + 4, bottom - 21, w - 8, () -> terminal.open(entry == null ? Flips.shownName(terminal.selected) : entry.name(), entry));
+		if (!needs.isEmpty()) row += 13;
+		if (!steps.isEmpty()) text(g, fit(String.join(". ", steps), w - 16), x + 8, row, DIM);
+		return y;
 	}
 
-	/** How often the best price gets beaten. */
-	private int competition(GuiGraphicsExtractor g, int x, int y, int w, Market.Price p, FlipsideClient.Kind kind) {
-		Rivals.Rating rating = rivals(terminal.selected, p, kind);
-		bars(g, rating.level(), x + 8 + this.font.width("Outbid ") + 2, y);
-		return pair(g, x, y, w, "Outbid", rating.level().label + ", " + rating.every(), rating.level() == Rivals.Level.HIGH ? GOLD : TEXT);
+	/** A number with its name above. A price that is too long is shortened. */
+	private void stat(GuiGraphicsExtractor g, int x, int y, int w, String label, String value, double exact, int color) {
+		text(g, label, x, y + 8, DIM);
+		text(g, this.font.width(value) > w - 6 && exact != 0 ? compactPrice(exact) : value, x, y + 19, color);
+	}
+
+	/** The best buy orders and sell offers next to each other. */
+	void book(GuiGraphicsExtractor g, Data.Snapshot live, int x, int y, int w, int h) {
+		Data.Book book = live == null || terminal.selected == null ? null : live.deep().get(terminal.selected);
+		if (book == null) {
+			text(g, live == null ? "Loading" : "No orders for this item", x, y, DIM);
+			return;
+		}
+		int side = (w - 24) / 2, rows = Math.min((h - 30) / 13, Math.max(book.bids().size(), book.asks().size()));
+		long most = 1;
+		for (List<Data.Level> levels : List.of(book.bids(), book.asks())) for (Data.Level l : levels.subList(0, Math.min(rows, levels.size()))) most = Math.max(most, l.amount());
+		side(g, "Buy orders", book.bids(), rows, most, x, y, side, 0xFF1C332D);
+		side(g, "Sell offers", book.asks(), rows, most, x + w - side, y, side, 0xFF3A2226);
+		Market.Price p = live.prices().get(terminal.selected);
+		text(g, "Difference " + price(p.ask() - p.bid()) + " before tax", x, y + 19 + rows * 13, DIM);
+	}
+
+	private void side(GuiGraphicsExtractor g, String title, List<Data.Level> levels, int rows, long most, int x, int y, int w, int depth) {
+		text(g, title, x, y, DIM);
+		textRight(g, "Amount", x + w, y, DIM);
+		for (int i = 0; i < Math.min(rows, levels.size()); i++) {
+			Data.Level l = levels.get(i);
+			int ry = y + 14 + i * 13;
+			g.fill(x + w - (int) (w * 0.6 * l.amount() / most), ry, x + w, ry + 11, depth);
+			text(g, price(l.price()), x, ry + 2, TEXT);
+			textRight(g, number(l.amount()), x + w - 3, ry + 2, TEXT);
+		}
 	}
 
 	/** What there is to do besides one craft, and that there are more ingredients than fit. */
@@ -144,12 +139,6 @@ final class PlanCard extends Part {
 		return h < 48 ? String.format(Locale.US, "%.1f h", h) : String.format(Locale.US, "%,.1f days", h / 24);
 	}
 
-	private int pair(GuiGraphicsExtractor g, int x, int y, int w, String label, String value, int color) {
-		text(g, label, x + 8, y, DIM);
-		textRight(g, value, x + w - 8, y, color);
-		return y + 13;
-	}
-
 	private void openButton(GuiGraphicsExtractor g, int x, int y, int w, Runnable action) {
 		round(g, x, y, w, 17, over(x, y, w, 17) ? lighter(FlipsideClient.accent()) : FlipsideClient.accent());
 		label(g, "Open in bazaar", x, y, w, 17, 0xFF06110E);
@@ -166,47 +155,56 @@ final class PlanCard extends Part {
 		return Flips.profit(p.ask(), p.bid(), FlipsideClient.tax());
 	}
 
+	/** The colour of the dot next to "My orders": gold if one needs you, white if there is something to claim, else 0. */
+	static int waiting() {
+		int colour = 0;
+		for (Orders.Order o : FlipsideClient.orders().open) {
+			if (o.filled) colour = TEXT;
+			else if (o.outbid || o.expired) return GOLD;
+		}
+		return colour;
+	}
+
 	void orderList(GuiGraphicsExtractor g, Data.Snapshot live, int x, int y, int w, int h) {
-		List<Orders.Order> open = FlipsideClient.orders().open;
-		if (live != null) FlipsideClient.orders().follow(live);
-		text(g, "Open orders", x, y, DIM);
-		chip(g, x + this.font.width("Open orders") + 8, y - 2, 57, 11, "On screen", FlipsideClient.hudShown(), FlipsideClient::toggleHud);
-		textRight(g, open.size() + " of " + FlipsideClient.slots() + " slots", x + w, y, DIM);
-		int rows = Math.max(1, (h - 12) / 13);
 		List<Orders.Order> sorted = FlipsideClient.orders().sorted();
-		for (int i = 0; i < Math.min(rows, sorted.size()); i++) {
-			Orders.Order o = sorted.get(i);
-			int ry = y + 12 + i * 13;
+		int row = 20, visible = Math.max(1, (h - 16) / row);
+		orderScroll = Math.max(0, Math.min(orderScroll, sorted.size() - visible));
+		String used = sorted.size() + " of " + FlipsideClient.slots() + " slots used";
+		if (sorted.size() > visible) used += ", " + (orderScroll + 1) + " to " + (orderScroll + visible) + " shown";
+		text(g, used, x, y + 1, DIM);
+		quiet(g, x + w - 92, y - 2, 92, 13, FlipsideClient.hudShown() ? "On screen: on" : "On screen: off", false, FlipsideClient::toggleHud);
+		for (int i = 0; i < Math.min(visible, sorted.size()); i++) {
+			Orders.Order o = sorted.get(i + orderScroll);
+			int ry = y + 14 + i * row, textY = ry + 7;
+			String id = live == null ? null : live.idByName().get(o.name);
+			if (id != null && over(x, ry, w, row)) g.fill(x, ry + 1, x + w, ry + row, CARD);
 			g.fill(x, ry, x + w, ry + 1, LINE);
-			text(g, o.buy ? "Buy" : "Sell", x, ry + 3 + terminal.half, DIM);
-			text(g, fit(o.name + " x" + number(o.qty), w - 204), x + 28, ry + 3 + terminal.half, TEXT);
-			textRight(g, price(o.price), x + w - 106, ry + 3 + terminal.half, TEXT);
+			slot(g, x, ry + 2, 17, id == null ? net.minecraft.world.item.ItemStack.EMPTY : icons.of(id), 0);
+			text(g, o.buy ? "Buy" : "Sell", x + 24, textY, DIM);
+			text(g, fit(o.name + " x" + number(o.qty), w - 236), x + 50, textY, TEXT);
+			textRight(g, price(o.price), x + w - 116, textY, TEXT);
 			// how much has traded. Its age while nobody knows
-			if (o.filled || o.live || o.traded > 0) fillBar(g, o, x + w - 98, ry + 2);
-			else textRight(g, o.found ? "" : age(o.placedAt), x + w - 50, ry + 3 + terminal.half, DIM);
+			if (o.filled || o.live || o.traded > 0) fillBar(g, o, x + w - 106, ry + 6);
+			else textRight(g, o.found ? "" : age(o.placedAt), x + w - 58, textY, DIM);
 			String status = o.status();
 			boolean beaten = o.outbid && !o.filled;
-			if (beaten && over(x, ry, w, 13)) {
+			if (beaten && over(x, ry, w, row)) {
 				terminal.frame.pointed = o;
 				terminal.frame.pointedY = ry;
 			}
-			int statusX = x + w - this.font.width(status) - 4;
-			textRight(g, status, x + w, ry + 3 + terminal.half, o.expired ? GOLD : o.filled || beaten && over(statusX, ry, x + w - statusX, 13) ? TEXT : beaten ? GOLD : DIM);
-			String id = live == null ? null : live.idByName().get(o.name);
-			if (id != null) hits.add(new Hit(x, ry, w, 13, () -> terminal.select(id)));
-			if (beaten) hits.add(new Hit(statusX, ry, x + w - statusX, 13, terminal::openOrders));
+			int statusX = x + w - this.font.width(status) - 7;
+			textRight(g, status, x + w - 3, textY, o.expired ? GOLD : o.filled || beaten && over(statusX, ry, x + w - statusX, row) ? TEXT : beaten ? GOLD : DIM);
+			if (id != null) hits.add(new Hit(x, ry, w, row, () -> terminal.select(id)));
+			if (beaten) hits.add(new Hit(statusX, ry, x + w - statusX, row, terminal::openOrders));
 		}
-		if (open.isEmpty()) text(g, "Orders you place show up here", x, y + 15, DIM);
+		if (sorted.isEmpty()) text(g, "Orders you place show up here", x, y + 18, DIM);
 	}
 
 	private void fillBar(GuiGraphicsExtractor g, Orders.Order o, int x, int y) {
 		int w = 48, h = 9, done = o.filled ? o.qty : o.traded;
-		g.pose().pushMatrix();
-		g.pose().translate(0, terminal.half); // on one line with the row's text
 		g.fill(x, y, x + w, y + h, RAISED);
 		// a third of the accent colour, so that the text on it is easy to read
 		if (done > 0) g.fill(x, y, x + Math.max(1, (int) ((long) w * done / o.qty)), y + h, mix(RAISED, FlipsideClient.accent()));
 		label(g, o.filled ? "100%" : done <= 0 ? "0%" : o.progress(), x, y, w, h, TEXT);
-		g.pose().popMatrix();
 	}
 }

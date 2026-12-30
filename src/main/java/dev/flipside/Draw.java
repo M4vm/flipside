@@ -20,6 +20,7 @@ final class Draw {
 	// odd sizes like the buttons and the letters (7 high), so that they can sit in the middle
 	static final String[] GEAR = {"....###....", ".##.###.##.", ".#########.", "..#######..", "####...####", "####...####", "####...####",
 			"..#######..", ".#########.", ".##.###.##.", "....###...."};
+	static final String[] REFRESH = {"..####..#", ".#....#.#", "#......##", "#....####", "#........", "#.......#", "#.......#", ".#.....#.", "..#####.."};
 	static final String[] CROSS = {"#...#", ".#.#.", "..#..", ".#.#.", "#...#"}, DOTS = {"#..#..#"};
 
 	/** A rectangle with its corners cut off. */

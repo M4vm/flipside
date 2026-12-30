@@ -10,7 +10,7 @@ import static dev.flipside.Draw.*;
 
 /** One part of the terminal. Has the drawing tools that need the font, the mouse or the list of buttons. The terminal says when to draw. */
 abstract class Part {
-	static final int TOP = 32, BOTTOM = 20, LEFT = 212, RIGHT = 184, PAD = 8; // the sizes of the bars and columns around the middle
+	static final int TOP = 32, LEFT = 212, PAD = 8; // the sizes of the top bar and the left column
 
 	/** Something to click. The terminal starts a new list for every frame, the last one added is on top. */
 	record Hit(int x, int y, int w, int h, Runnable action) {}
@@ -53,6 +53,16 @@ abstract class Part {
 		boolean over = over(x, y, w, h);
 		box(g, x, y, w, h, on ? 0xFF33363C : over ? RAISED : CARD, on ? 0xFF5C6066 : QUIET);
 		label(g, label, x, y, w, h, on || over ? TEXT : DIM);
+		hits.add(new Hit(x, y, w, h, action));
+	}
+
+	/** A button that only has a frame while it is chosen or pointed at. */
+	void quiet(GuiGraphicsExtractor g, int x, int y, int w, int h, String label, boolean on, Runnable action) {
+		if (on || over(x, y, w, h)) {
+			chip(g, x, y, w, h, label, on, action);
+			return;
+		}
+		label(g, label, x, y, w, h, DIM);
 		hits.add(new Hit(x, y, w, h, action));
 	}
 

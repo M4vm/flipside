@@ -8,7 +8,7 @@ import java.util.Locale;
 
 import static dev.flipside.Draw.*;
 
-/** The page of one item: its price, the forecast, the graph and the margin. */
+/** The page of one item: its price, the tabs, the forecast, the graph and the margin. */
 final class Graph extends Part {
 	private static final int[] BRACKETS = {2, 5, 11}; // the forecast steps for 6, 12 and 24 h, or 15, 30 and 60 min
 
@@ -23,6 +23,8 @@ final class Graph extends Part {
 
 	private Data.Range range = Data.Range.DAY;
 	private Drawn drawnCandles;
+	private List<String> reasons = List.of(); // why the price counts as unusual, only while you point at that text
+	private int reasonsX;
 	private Ranges ranges;
 	private List<String> notes = List.of(); // mayor notes, worked out once in a while
 	private String notesFor;
@@ -32,50 +34,18 @@ final class Graph extends Part {
 		super(terminal);
 	}
 
-	/** Everything in the middle: the price, its range, what is unusual about it, the candles with the margin below, and your open orders. */
-	void draw(GuiGraphicsExtractor g, Data.Snapshot live) {
-		int x = LEFT + PAD, w = terminal.vw - LEFT - RIGHT - 2 * PAD, top = TOP, nameX = x + 44;
-		if (terminal.selected == null) {
-			text(g, "Pick an item on the left", x, top + 12, DIM);
-		}
-		Market.Price price = live == null || terminal.selected == null ? null : live.prices().get(terminal.selected);
-		List<Data.Point> points = terminal.selected == null ? null : Data.current(terminal.selected, range, true);
-		List<Data.Point> week = terminal.selected == null ? null : Data.week(terminal.selected);
+	/** The page of an item: its price, one of the tabs, and the plan at the bottom. */
+	void draw(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Data.Snapshot live) {
+		int x = LEFT + PAD, w = terminal.vw - LEFT - 2 * PAD;
+		String id = terminal.selected;
+		Market.Price price = live == null || id == null ? null : live.prices().get(id);
+		List<Data.Point> points = id == null ? null : Data.current(id, range, true), week = id == null ? null : Data.week(id);
 		Inflation.Check check = price == null ? null : Inflation.check(price.ask(), price.bid(), week);
-		boolean marked = check != null && check.level() != Inflation.Level.NORMAL;
-		if (terminal.selected != null) {
-			slot(g, x, top + 8, 36, icons.of(terminal.selected), 0);
-			starButton(g, terminal.selected, nameX, top + 12);
-			text(g, fit(Flips.shownName(terminal.selected), w - 44 - 138), nameX + 10, top + 12, TEXT);
-			if (price != null) {
-				String ask = price(price.ask());
-				g.pose().pushMatrix();
-				g.pose().translate(nameX, top + 26);
-				g.pose().scale(2, 2);
-				text(g, ask, 0, 0, TEXT);
-				g.pose().popMatrix();
-				double change = Data.change(points);
-				String moved = String.format(Locale.US, "%+.1f%% %s", change * 100, range.label);
-				int after = nameX + this.font.width(ask) * 2 + 8;
-				text(g, moved, after, top + 33, change >= 0 ? UP : DOWN);
-				if (marked) {
-					String badge = check.level() == Inflation.Level.INFLATED ? "Possibly inflated" : "Unusually wide gap";
-					after += this.font.width(moved) + 8;
-					text(g, badge, after, top + 33, GOLD);
-				}
-			}
-		}
-		int chipX = x + w - 4 * 30 + 3;
-		for (Data.Range r : Data.Range.values()) {
-			chip(g, chipX, top + 8, 27, 15, r.label, r == range, () -> range = r);
-			chipX += 30;
-		}
-
 		Forecast.Span span = FlipsideClient.forecastSpan();
 		Forecast.Range forecast = null, margin = null;
 		if (price != null) {
 			// the day is also needed for 24 h, it has the last hours that the week is missing
-			List<Data.Point> day = Data.history(terminal.selected, Data.Range.DAY, false), past = span == Forecast.Span.HOUR ? day : week;
+			List<Data.Point> day = Data.history(id, Data.Range.DAY, false), past = span == Forecast.Span.HOUR ? day : week;
 			Ranges known = ranges;
 			if (known == null || known.past() != past || known.span() != span || known.tax() != FlipsideClient.tax() || !price.equals(known.price())) {
 				known = ranges = new Ranges(past, span, FlipsideClient.tax(), price,
@@ -86,72 +56,116 @@ final class Graph extends Part {
 			margin = known.margin();
 		}
 		boolean shown = FlipsideClient.forecastShown();
-		Forecast.Style style = FlipsideClient.forecastStyle();
-		int lineY = top + 54;
-		boolean driftHidden = false;
-		if (price != null) {
-			// the first line shares its row with the forecast buttons
-			int room = w - 8, styleW = this.font.width(style.label) + 8;
-			for (Forecast.Span s : new Forecast.Span[] {Forecast.Span.DAY, Forecast.Span.HOUR}) {
-				int chipW = this.font.width(s.button) + 7;
-				boolean on = shown && s == span;
-				chip(g, x + room + 8 - chipW, top + 51, chipW, 13, s.button, on, () -> FlipsideClient.setForecast(!on, s, style));
-				room -= chipW + 3;
-			}
-			if (shown) {
-				chip(g, x + room + 8 - styleW, top + 51, styleW, 13, style.label, false, () -> FlipsideClient.setForecast(true, span, style.next()));
-				room -= styleW;
-				if (forecast == null) {
-					text(g, fit(span == Forecast.Span.HOUR ? "No 1 h range without a day of history" : "No 24 h range without a week of history", room), x, lineY, DIM);
-				} else if (style == Forecast.Style.BAR) {
-					driftHidden = !rangeBar(g, forecast, price.ask(), x, lineY, room);
-				} else {
-					int last = Forecast.STEPS - 1;
-					String prices = compactPrice(forecast.low()[last]) + " - " + compactPrice(forecast.high()[last]), to = compactPrice(forecast.middle()[last]);
-					// the longest text that fits
-					String[] texts = forecast.drifts() ? new String[] {span.label + ": " + prices + " (80%), may drift to " + to, prices + ", drift to " + to}
-							: new String[] {span.label + ": " + prices + " (80%), no clear direction", span.label + ": " + prices + " (80%)"};
-					text(g, this.font.width(texts[0]) <= room ? texts[0] : fit(texts[1], room), x, lineY, DIM);
-				}
-				lineY += 13;
-			}
-			if (points != null) {
-				for (String note : mayorNotes(price.ask())) {
-					boolean first = lineY == top + 54;
-					text(g, fit(note, first ? room : w), x, lineY, VIOLET);
-					lineY += first ? 13 : 11;
-				}
-			}
-			lineY = Math.max(lineY, top + 67);
-		}
+		reasons = List.of();
+		if (id == null) text(g, "Pick an item on the left", x, TOP + 20, DIM);
+		else header(g, live, price, points, check, shown ? forecast : null, x, w);
+		tabs(g, x, TOP + 52, w);
 
-		if (marked) {
-			String event = Data.nextEvent(System.currentTimeMillis() / 1000);
-			List<String> reasons = Inflation.reasons(check, price.ask(), Data.history(terminal.selected, Data.Range.MONTH, false), live.books().get(terminal.selected),
-					price.buysPerHour(), event.endsWith(" now") ? event.substring(0, event.length() - 4) : null);
-			if (driftHidden) {
-				reasons = new ArrayList<>(reasons);
-				reasons.addFirst("May drift to " + compactPrice(forecast.middle()[Forecast.STEPS - 1]));
+		int y = TOP + 76, h = terminal.plan.plan(g, entries, live, x, w) - PAD - y;
+		switch (terminal.tab) {
+			case BOOK -> terminal.plan.book(g, live, x, y, w, h);
+			case ORDERS -> terminal.plan.orderList(g, live, x, y, w, h);
+			default -> {
+				Forecast.Style style = FlipsideClient.forecastStyle();
+				int chartY = terminal.tab == Terminal.Tab.GRAPH && price != null ? above(g, price, points, shown, forecast, style, x, y, w) : y;
+				// a day ahead would squash the graph of one hour
+				boolean drawn = shown && style != Forecast.Style.BAR && (range != Data.Range.HOUR || span == Forecast.Span.HOUR);
+				chart(g, points, check, drawn ? forecast : null, shown ? margin : null, style, price, ownPrices(live), x, chartY, w, h - (chartY - y));
 			}
-			// next to each other while they fit
-			int at = x;
-			for (String reason : reasons) {
-				if (at > x && at + this.font.width(reason) > x + w) {
-					at = x;
-					lineY += 11;
-				}
-				text(g, fit(reason, w), at, lineY, DIM);
-				at += this.font.width(reason) + 14;
-			}
-			lineY += 13;
 		}
+	}
 
-		int ordersHeight = 84;
-		int chartY = lineY + 1, chartH = terminal.vh - BOTTOM - ordersHeight - chartY;
-		// a day ahead would squash the graph of one hour
-		boolean drawn = shown && style != Forecast.Style.BAR && (range != Data.Range.HOUR || span == Forecast.Span.HOUR);
-		chart(g, points, check, drawn ? forecast : null, shown ? margin : null, style, price, ownPrices(live), x, chartY, w, chartH);
-		terminal.plan.orderList(g, live, x, chartY + chartH + 8, w, ordersHeight - 12);
+	private void header(GuiGraphicsExtractor g, Data.Snapshot live, Market.Price price, List<Data.Point> points, Inflation.Check check, Forecast.Range forecast, int x, int w) {
+		String id = terminal.selected, hide = FlipsideClient.hidden(id) ? "Show in flips" : "Hide from flips";
+		int nameX = x + 44, y = TOP + 8, hideW = this.font.width(hide) + 9;
+		slot(g, x, y, 36, icons.of(id), 0);
+		quiet(g, x + w - hideW, y, hideW, 13, hide, false, () -> FlipsideClient.toggleHidden(id));
+		starButton(g, id, nameX, y + 4);
+		text(g, fit(Flips.shownName(id), w - 44 - 10 - hideW - 8), nameX + 10, y + 4, TEXT);
+		if (price == null) return;
+		String ask = price(price.ask());
+		g.pose().pushMatrix();
+		g.pose().translate(nameX, y + 18);
+		g.pose().scale(2, 2);
+		text(g, ask, 0, 0, TEXT);
+		g.pose().popMatrix();
+		double change = Data.change(points);
+		String moved = String.format(Locale.US, "%+.1f%% %s", change * 100, range.label);
+		int after = nameX + this.font.width(ask) * 2 + 8;
+		text(g, moved, after, y + 25, change >= 0 ? UP : DOWN);
+		if (check == null || check.level() == Inflation.Level.NORMAL) return;
+		// why is in a card, the dots under the text show that there is one
+		String badge = check.level() == Inflation.Level.INFLATED ? "Possibly inflated" : "Unusually wide gap";
+		after += this.font.width(moved) + 10;
+		int badgeW = this.font.width(badge);
+		text(g, badge, after, y + 25, GOLD);
+		for (int dot = after; dot < after + badgeW - 1; dot += 3) g.fill(dot, y + 35, dot + 1, y + 36, GOLD);
+		if (!over(after - 3, y + 20, badgeW + 6, 18)) return;
+		String event = Data.nextEvent(System.currentTimeMillis() / 1000);
+		reasons = new ArrayList<>(Inflation.reasons(check, price.ask(), Data.history(id, Data.Range.MONTH, false), live.books().get(id),
+				price.buysPerHour(), event.endsWith(" now") ? event.substring(0, event.length() - 4) : null));
+		if (forecast != null && forecast.drifts()) reasons.add("May drift to " + compactPrice(forecast.middle()[Forecast.STEPS - 1]));
+		reasonsX = after - 7;
+	}
+
+	/** Why a price counts as unusual, while you point at that text. Drawn last. */
+	void reasonsCard(GuiGraphicsExtractor g) {
+		if (reasons.isEmpty()) return;
+		int w = 14, y = TOP + 47;
+		for (String reason : reasons) w = Math.max(w, this.font.width(reason) + 14);
+		int x = Math.min(reasonsX, terminal.vw - PAD - w);
+		box(g, x, y, w, reasons.size() * 12 + 10, BG, 0xFF5C6066);
+		for (int i = 0; i < reasons.size(); i++) text(g, reasons.get(i), x + 7, y + 7 + i * 12, TEXT);
+	}
+
+	/** The tabs as plain words on a line, and right of them what the two graphs show. */
+	private void tabs(GuiGraphicsExtractor g, int x, int y, int w) {
+		g.fill(x, y + 16, x + w, y + 17, LINE);
+		int at = x;
+		for (Terminal.Tab tab : Terminal.Tab.values()) {
+			int labelW = this.font.width(tab.label) - 1;
+			boolean on = tab == terminal.tab;
+			text(g, tab.label, at, y + 4, on || over(at - 6, y, labelW + 12, 17) ? TEXT : DIM);
+			if (on) g.fill(at, y + 15, at + labelW, y + 17, FlipsideClient.accent());
+			hits.add(new Hit(at - 6, y, labelW + 12, 17, () -> terminal.tab = tab));
+			// gold if an order needs you, white if there is something to claim
+			int dot = tab == Terminal.Tab.ORDERS ? PlanCard.waiting() : 0;
+			if (dot != 0) g.fill(at + labelW + 3, y + 4, at + labelW + 6, y + 7, dot);
+			at += labelW + 16;
+		}
+		if (terminal.tab != Terminal.Tab.GRAPH && terminal.tab != Terminal.Tab.MARGIN) return;
+		int chipX = x + w - 4 * 28 + 1;
+		boolean shown = FlipsideClient.forecastShown(), day = FlipsideClient.forecastSpan() == Forecast.Span.DAY;
+		// the next 24 hours, the next hour, off
+		quiet(g, chipX - 66, y, 58, 13, !shown ? "No range" : day ? "Next 24 h" : "Next 1 h", false,
+				() -> FlipsideClient.setForecast(!shown || day, shown && day ? Forecast.Span.HOUR : Forecast.Span.DAY, FlipsideClient.forecastStyle()));
+		for (Data.Range r : Data.Range.values()) {
+			quiet(g, chipX, y, 27, 13, r.label, r == range, () -> range = r);
+			chipX += 28;
+		}
+	}
+
+	/** The range and what is known about the mayor, above the graph. Returns where the graph can start. */
+	private int above(GuiGraphicsExtractor g, Market.Price price, List<Data.Point> points, boolean shown, Forecast.Range forecast, Forecast.Style style, int x, int y, int w) {
+		Forecast.Span span = FlipsideClient.forecastSpan();
+		if (shown) {
+			if (forecast == null) {
+				text(g, span == Forecast.Span.HOUR ? "No 1 h range without a day of history" : "No 24 h range without a week of history", x, y, DIM);
+			} else if (style == Forecast.Style.BAR) {
+				rangeBar(g, forecast, price.ask(), x, y, w);
+			} else {
+				int last = Forecast.STEPS - 1;
+				text(g, fit(span.label + ": " + compactPrice(forecast.low()[last]) + " - " + compactPrice(forecast.high()[last]) + " (80%), "
+						+ (forecast.drifts() ? "may drift to " + compactPrice(forecast.middle()[last]) : "no clear direction"), w), x, y, DIM);
+			}
+			y += 14;
+		}
+		if (points == null) return y;
+		for (String note : mayorNotes(price.ask())) {
+			text(g, fit(note, w), x, y, VIOLET);
+			y += 12;
+		}
+		return y;
 	}
 
 	private List<String> mayorNotes(double ask) {
@@ -184,8 +198,6 @@ final class Graph extends Part {
 
 	private void chart(GuiGraphicsExtractor g, List<Data.Point> points, Inflation.Check check, Forecast.Range forecast,
 			Forecast.Range margin, Forecast.Style style, Market.Price price, List<Own> own, int x, int y, int w, int h) {
-		int whole = h, strip = h >= 140 && price != null && points != null && !points.isEmpty() ? 48 : 0;
-		if (strip > 0) h -= strip + 4;
 		box(g, x, y, w, h, CARD, LINE);
 		if (points == null || points.isEmpty()) {
 			text(g, terminal.selected == null ? "" : points == null ? "Loading history" : "No history for this item", x + 8, y + 8, DIM);
@@ -198,6 +210,12 @@ final class Graph extends Part {
 		Drawn known = drawnCandles;
 		if (known == null || known.points() != points || known.max() != past / 6) known = drawnCandles = new Drawn(points, past / 6, Data.candles(points, past / 6, range.hole));
 		List<Data.Candle> candles = known.candles();
+		int split = x + 4 + past;
+		double step = (double) past / candles.size();
+		if (terminal.tab == Terminal.Tab.MARGIN) {
+			if (price != null) marginGraph(g, candles, margin, forecast != null, style, price, x, y, w, h, step, split, ahead);
+			return;
+		}
 		double low = Double.MAX_VALUE, high = 0, most = 1;
 		for (Data.Candle c : candles) {
 			if (c.missing()) continue;
@@ -259,13 +277,11 @@ final class Graph extends Part {
 				for (int dash = x + 4; dash < x + w - 56; dash += 7) g.fill(dash, at, dash + 4, at + 1, check.level() == Inflation.Level.NORMAL ? 0xFF5C6066 : 0xB0FFCC66);
 			}
 		}
-		int split = x + 4 + past;
 		if (forecast != null) {
 			g.fill(split, plot, split + 1, plot + priceH, 0x60A996FF);
 			if (style == Forecast.Style.BRACKETS) brackets(g, forecast, split, plot, priceH, y + h - 10, low, high);
 			else fan(g, forecast, price.ask(), split, ahead, plot, priceH, low, high, style == Forecast.Style.SHADED);
 		}
-		double step = (double) past / candles.size();
 		buyLine(g, candles, step, x + 4, plot, priceH, low, high);
 		int body = Math.max(1, (int) step - 2);
 		for (int i = 0; i < candles.size(); i++) {
@@ -285,7 +301,7 @@ final class Graph extends Part {
 		ownTags(g, own, tags, x, w, low, high);
 		textRight(g, "Supply", x + w - 4, y + h - 11, DIM);
 		int index = (int) ((terminal.mx - x - 4) / step);
-		boolean inside = terminal.my >= y && terminal.my < y + whole, over = inside;
+		boolean inside = terminal.my >= y && terminal.my < y + h;
 		String title = "Sell offers", more = "";
 		if (inside && forecast != null && terminal.mx >= split && terminal.mx < split + ahead) {
 			int i = style == Forecast.Style.BRACKETS ? BRACKETS[(terminal.mx - split) / 24] : (terminal.mx - split) * Forecast.STEPS / ahead;
@@ -317,7 +333,6 @@ final class Graph extends Part {
 			text(g, "Buy orders", buyX + 12, y + 6, DIM);
 		}
 		if (forecast != null && !inside) text(g, style == Forecast.Style.SHADED ? "Next " + forecast.span().label : forecast.span().label, split, y + 6, VIOLET);
-		if (strip > 0) marginStrip(g, candles, margin, forecast != null, style, price, x, y + h + 4, w, strip, step, split, ahead, over);
 	}
 
 	/** The best buy order at each moment. Drawn as a line, so it can't be mixed up with the candles of the sell offers. */
@@ -357,10 +372,10 @@ final class Graph extends Part {
 		}
 	}
 
-	/** What one item earned after tax at the prices of each moment, under the same times as the graph. */
-	private void marginStrip(GuiGraphicsExtractor g, List<Data.Candle> candles, Forecast.Range margin, boolean drawn, Forecast.Style style,
-			Market.Price price, int x, int y, int w, int h, double step, int split, int ahead, boolean over) {
-		box(g, x, y, w, h, CARD, LINE);
+	/** What one item earned after tax at the prices of each moment, at the same times as in the graph. */
+	private void marginGraph(GuiGraphicsExtractor g, List<Data.Candle> candles, Forecast.Range margin, boolean drawn, Forecast.Style style,
+			Market.Price price, int x, int y, int w, int h, double step, int split, int ahead) {
+		boolean over = terminal.my >= y && terminal.my < y + h;
 		double tax = FlipsideClient.tax(), now = Flips.profit(price.ask(), price.bid(), tax), low = now, high = now;
 		double[] past = candles.stream().mapToDouble(c -> c.bid() > 0 ? Flips.profit(c.close(), c.bid(), tax) : Double.NaN).toArray();
 		double[] known = java.util.Arrays.stream(past).filter(v -> !Double.isNaN(v)).toArray();
@@ -377,9 +392,12 @@ final class Graph extends Part {
 		double pad = Math.max((high - low) * 0.05, 0.05);
 		low -= pad;
 		high += pad;
-		int plot = y + 16, plotH = h - 21;
-		textRight(g, coins(high), x + w - 4, plot - 3, DIM);
-		textRight(g, coins(low), x + w - 4, plot + plotH - 5, DIM);
+		int plot = y + 20, plotH = h - 28;
+		for (int i = 0; i <= 4; i++) {
+			int gy = plot + plotH * i / 4;
+			g.fill(x + 1, gy, x + w - 52, gy + 1, LINE);
+			textRight(g, coins(high - (high - low) * i / 4), x + w - 4, gy - 3, DIM);
+		}
 		if (low < 0 && high > 0) {
 			int zero = plot + clamp(high / (high - low), plotH);
 			g.fill(x + 1, zero, x + w - 52, zero + 1, 0x80FF7A85);
@@ -417,7 +435,7 @@ final class Graph extends Part {
 			int last = Forecast.STEPS - 1;
 			more = margin.span().label + ": " + coins(margin.low()[last]) + " to " + coins(margin.high()[last]) + " (80%)";
 			String drift = margin.drifts() ? ", may drift to " + coins(margin.middle()[last]) : "";
-			if (this.font.width(title + value + more + drift) + 21 <= w - 52) more += drift;
+			if (this.font.width(title + value + more + drift) + 21 <= w - 12) more += drift;
 		}
 		if (over && drawn && terminal.mx >= split && terminal.mx < split + ahead) {
 			int i = style == Forecast.Style.BRACKETS ? BRACKETS[(terminal.mx - split) / 24] : (terminal.mx - split) * Forecast.STEPS / ahead;
@@ -432,18 +450,18 @@ final class Graph extends Part {
 			over = false;
 		}
 		if (over) g.fill(terminal.mx, plot - 2, terminal.mx + 1, y + h - 1, 0x55FFFFFF);
-		text(g, title, x + 6, y + 4, DIM);
+		text(g, title, x + 6, y + 6, DIM);
 		int at = x + 6 + this.font.width(title) + 5;
-		text(g, value, at, y + 4, TEXT);
+		text(g, value, at, y + 6, TEXT);
 		at += this.font.width(value) + 10;
-		text(g, fit(more, x + w - 52 - at), at, y + 4, DIM);
+		text(g, fit(more, x + w - 6 - at), at, y + 6, DIM);
 	}
 
 	/**
 	 * The range on one line: its ends are the 80% range, the thick part is where half of the prices end, the white mark is the price now, the gold arrow where an
-	 * inflated price may drift. Pointing along the line goes through the hours. Returns false if that price didn't fit.
+	 * inflated price may drift. Pointing along the line goes through the hours.
 	 */
-	private boolean rangeBar(GuiGraphicsExtractor g, Forecast.Range f, double ask, int x, int y, int w) {
+	private void rangeBar(GuiGraphicsExtractor g, Forecast.Range f, double ask, int x, int y, int w) {
 		// the texts keep their space while the hours change, so the line doesn't jump
 		int before = 0, after = 0;
 		double from = ask, to = ask;
@@ -477,7 +495,6 @@ final class Graph extends Part {
 			for (int k = 0; k < 3; k++) g.fill(middle + k, y + 3 - k, middle + k + 1, y + 4 + k, GOLD);
 		}
 		g.fill(now - 1, y, now + 2, y + 7, TEXT);
-		return driftFits || !f.drifts();
 	}
 
 	/** One bracket each for 6, 12 and 24 h, or 15, 30 and 60 min. An end that doesn't fit the scale is left open. No labels if labelY is negative. */

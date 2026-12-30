@@ -21,7 +21,7 @@ final class MoneyPages extends Part {
 	/** What your finished flips earned: totals, a bar per day and a line per item. */
 	void profitPage(GuiGraphicsExtractor g, Data.Snapshot live) {
 		Ledger ledger = FlipsideClient.orders().ledger;
-		int x = LEFT + PAD, w = terminal.vw - LEFT - RIGHT - 2 * PAD, y = TOP + 8;
+		int x = LEFT + PAD, w = terminal.vw - LEFT - 2 * PAD, y = TOP + 8;
 		double[] days = ledger.days(14, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
 		double week = 0;
 		for (int i = 7; i < 14; i++) week += days[i];
@@ -62,7 +62,7 @@ final class MoneyPages extends Part {
 			Ledger.Speeds speeds = ledger.speeds(FlipsideClient.share());
 			notes.add(String.format(Locale.US, "Your share of trades: %.0f%% buying, %.0f%% selling", speeds.buy() * 100, speeds.sell() * 100));
 		}
-		int bottom = terminal.vh - BOTTOM - PAD - notes.size() * 11;
+		int bottom = terminal.vh - PAD - notes.size() * 11;
 		for (int i = 0; i < notes.size(); i++) text(g, fit(notes.get(i), w), x, bottom + 2 + i * 11, DIM);
 
 		List<Ledger.Item> items = ledger.items();
@@ -75,7 +75,7 @@ final class MoneyPages extends Part {
 		textRight(g, "Usual time", x + w - 62, y, DIM);
 		textRight(g, "Profit", x + w, y, DIM);
 		y += 12;
-		for (int i = 0; i < items.size() && y + 18 <= bottom; i++, y += 18) {
+		for (int i = 0; i < items.size() && y + 18 <= bottom - 3; i++, y += 18) {
 			Ledger.Item item = items.get(i);
 			String id = live == null ? null : live.idByName().get(item.name());
 			if (id != null && over(x, y, w, 18)) g.fill(x, y, x + w, y + 17, CARD);
@@ -100,9 +100,8 @@ final class MoneyPages extends Part {
 
 	/** What you bought and still have: what it cost, what it would bring now, and whether it is on sale. */
 	void stockPage(GuiGraphicsExtractor g, Data.Snapshot live) {
-		int x = LEFT + PAD, w = terminal.vw - LEFT - RIGHT - 2 * PAD, y = TOP + 8, row = 26;
+		int x = LEFT + PAD, w = terminal.vw - LEFT - 2 * PAD, y = TOP + 8, row = 26;
 		Orders orders = FlipsideClient.orders();
-		if (live != null) orders.follow(live);
 		List<Orders.Stock> stock = orders.stock(name -> {
 			String id = live == null ? null : live.idByName().get(name);
 			return id == null ? null : live.deep().get(id);
@@ -127,7 +126,7 @@ final class MoneyPages extends Part {
 		List<String> notes = new ArrayList<>();
 		if (idle > 0) notes.add("Not on sale: " + compact(idle) + ". Remove items you used with the X");
 		notes.add("Worth is what new sell offers bring after tax");
-		int bottom = terminal.vh - BOTTOM - PAD - notes.size() * 11;
+		int bottom = terminal.vh - PAD - notes.size() * 11;
 		for (int i = 0; i < notes.size(); i++) text(g, fit(notes.get(i), w), x, bottom + 2 + i * 11, DIM);
 
 		int visible = Math.max(1, (bottom - 2 - y - 12) / row), prices = x + w - 58;

@@ -586,6 +586,24 @@ final class Orders {
 		java.nio.file.Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 	}
 
+	/** Forgets everything and loads this file, for another profile. keepUsed: today's limit stays, it is the same for all profiles. */
+	void change(java.nio.file.Path file, boolean keepUsed) throws java.io.IOException {
+		double usedNow = used;
+		String dayNow = day;
+		open.clear();
+		followed = null;
+		used = 0;
+		day = "";
+		try {
+			load(file);
+		} finally {
+			if (keepUsed) {
+				used = usedNow;
+				day = dayNow;
+			}
+		}
+	}
+
 	void load(java.nio.file.Path file) throws java.io.IOException {
 		if (!java.nio.file.Files.exists(file)) return;
 		State state = new com.google.gson.Gson().fromJson(java.nio.file.Files.readString(file), State.class);

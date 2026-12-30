@@ -55,7 +55,7 @@ final class SettingsPage extends Part {
 			default -> resetSettings(g, x, x2, y, w);
 		}
 		off = false;
-		text(g, fit(hint, right - x), x, terminal.vh - BOTTOM - 13, DIM);
+		text(g, fit(hint, right - x), x, terminal.vh - 13, DIM);
 	}
 
 	private void flipSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {
@@ -79,8 +79,8 @@ final class SettingsPage extends Part {
 
 		List<String> hidden = FlipsideClient.hidden();
 		row = heading(g, x2, y, w, "Hidden items");
-		if (hidden.isEmpty()) paragraph(g, "Hide an item with the button above its plan. It shows up here, so you can bring it back.", x2, row + 5, w);
-		int fit = Math.max(1, (terminal.vh - BOTTOM - 18 - row) / 18);
+		if (hidden.isEmpty()) paragraph(g, "Hide an item with the button at the top right of its page. It shows up here, so you can bring it back.", x2, row + 5, w);
+		int fit = Math.max(1, (terminal.vh - 18 - row) / 18);
 		hiddenScroll = Math.max(0, Math.min(hiddenScroll, hidden.size() - fit));
 		for (int i = 0; i < fit && i + hiddenScroll < hidden.size(); i++, row += 18) {
 			String id = hidden.get(i + hiddenScroll);
@@ -104,7 +104,13 @@ final class SettingsPage extends Part {
 
 		row = heading(g, x2, y, w, "Your bazaar");
 		row = steps(g, x2, row, w, "Bazaar tax", "Without the mayor. Corrected by itself when your sell offers show another one", "tax", TAXES, v -> plain(v * 100) + "%");
-		steps(g, x2, row, w, "Order slots", "Only changes how many slots the terminal shows, not the plans", "slots", SLOTS, Draw::number);
+		row = steps(g, x2, row, w, "Order slots", "Only changes how many slots the terminal shows, not the plans", "slots", SLOTS, Draw::number);
+
+		row = heading(g, x2, row + 8, w, "Market data") + 5;
+		Data.Snapshot live = Data.live();
+		text(g, live == null ? "Prices loading" : "Prices are " + (System.currentTimeMillis() - live.at()) / 1000 + " s old", x2, row, DIM);
+		text(g, "Price history from sky.coflnet.com", x2, row + 12, DIM);
+		text(g, "Tax with the mayor " + plain(FlipsideClient.tax() * 100) + "%", x2, row + 24, DIM);
 	}
 
 	private void orderSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {
@@ -187,7 +193,7 @@ final class SettingsPage extends Part {
 		});
 		int below = row + 34;
 		row = heading(g, x2, y, w, "Profit history");
-		row = paragraph(g, "Starts your profit at zero and empties the list of flips. Items you haven't sold yet and your fill speeds stay. "
+		row = paragraph(g, "Starts the profit of this SkyBlock profile at zero and empties its list of flips. Items you haven't sold yet and your fill speeds stay. "
 				+ "The old history is kept as a copy in the config folder.", x2, row + 5, w);
 		confirm(g, x2, row + 5, "Reset profit", "Yes, reset", () -> done = FlipsideClient.resetProfit() ? "Your profit starts at zero again" : "Could not make a copy, so nothing was reset");
 		row = heading(g, x, below, w, String.format(Locale.US, "Saved market data, %.1f MB", Cache.size() / 1e6));

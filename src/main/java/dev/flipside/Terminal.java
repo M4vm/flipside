@@ -21,6 +21,17 @@ public class Terminal extends Screen {
 	/** What is open in the middle. */
 	enum Page { GRAPH, PROFIT, STOCK }
 
+	/** What the page of an item shows, one at a time. */
+	enum Tab {
+		GRAPH("Graph"), MARGIN("Margin"), BOOK("Order book"), ORDERS("My orders");
+
+		final String label;
+
+		Tab(String label) {
+			this.label = label;
+		}
+	}
+
 	private static Terminal opened; // the terminal that sent the last /bz, to come back to if that fails
 	private static long openedAt;
 	private String asked; // what to do by hand if the last command fails
@@ -28,7 +39,8 @@ public class Terminal extends Screen {
 	// what the parts share
 	FlipsideClient.Kind kind;
 	Page page;
-	boolean settings; // the settings are open in place of the graph and the order book
+	Tab tab = Tab.GRAPH;
+	boolean settings; // the settings are open in place of the item
 	String selected; // the id of the open item
 	int mx, my; // the mouse, in the terminal's own units
 	int vw, vh; // the size, in the terminal's own units
@@ -111,7 +123,8 @@ public class Terminal extends Screen {
 		FlipsideClient.scanIfMissing(kind);
 		if (!settings) FlipsideClient.scanIfChanged(kind);
 		if (selected == null && !entries.isEmpty()) selected = entries.getFirst().flip().id();
-		frame.topBar(g);
+		if (live != null) FlipsideClient.orders().follow(live);
+		frame.topBar(g, live);
 		list.draw(g, entries, live);
 		if (settings) {
 			settingsPage.draw(g);
@@ -119,11 +132,10 @@ public class Terminal extends Screen {
 			switch (page) {
 				case PROFIT -> money.profitPage(g, live);
 				case STOCK -> money.stockPage(g, live);
-				case GRAPH -> graph.draw(g, live);
+				case GRAPH -> graph.draw(g, entries, live);
 			}
-			plan.side(g, entries, live);
 		}
-		frame.bottomBar(g, live);
+		if (!settings && page == Page.GRAPH) graph.reasonsCard(g);
 		if (frame.pointed != null) frame.adviceCard(g, frame.pointed);
 		frame.toast(g);
 		g.pose().popMatrix();
@@ -131,6 +143,7 @@ public class Terminal extends Screen {
 
 	void select(String id) {
 		selected = id;
+		if (tab == Tab.ORDERS) tab = Tab.GRAPH; // the other tabs stay, to compare items
 		page = Page.GRAPH;
 		settings = false;
 	}
@@ -139,7 +152,8 @@ public class Terminal extends Screen {
 	void open(String name, FlipsideClient.Entry entry) {
 		this.minecraft.gui.setScreen(null);
 		if (this.minecraft.player == null) return;
-		if (entry != null) {
+		// the panel next to the menu has these numbers, so chat only gets them without it
+		if (entry != null && FlipsideClient.setting("panel").equalsIgnoreCase("false")) {
 			Flips.Flip f = entry.flip();
 			FlipsideClient.say(String.format(Locale.US, "%s: quantity %,d, buy about %,.1f, sell about %,.1f. Check the live prices.",
 					entry.name(), PlanCard.quantity(entry, f, f.buyAt()), f.buyAt(), f.sellAt()));
@@ -212,6 +226,7 @@ public class Terminal extends Screen {
 	public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
 		if (page == Page.STOCK && mx >= Part.LEFT) money.stockScroll -= (int) Math.signum(scrollY);
 		else if (settings && mx >= Part.LEFT) settingsPage.hiddenScroll -= (int) Math.signum(scrollY);
+		else if (!settings && page == Page.GRAPH && tab == Tab.ORDERS && mx >= Part.LEFT) plan.orderScroll -= (int) Math.signum(scrollY);
 		else list.scroll -= (int) Math.signum(scrollY);
 		return true;
 	}

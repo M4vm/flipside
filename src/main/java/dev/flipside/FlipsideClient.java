@@ -60,7 +60,8 @@ public class FlipsideClient implements ClientModInitializer {
 
 	private static final Logger LOG = LoggerFactory.getLogger("Flipside");
 	private static final long FRESH_MS = 120_000;
-	private static final Orders ORDERS = new Orders(); // game thread only
+	private static final Orders ORDERS = new Orders(); // game thread only, of the profile you play
+	private static final Profiles PROFILES = new Profiles(FabricLoader.getInstance().getConfigDir());
 	private static final Map<Kind, Scan> SCANS = new java.util.EnumMap<>(Kind.class);
 	private static double budget; // from the command, 0 = use the purse
 	private static Flips.Settings base, planning; // from the config, and with the coins and fill speeds of this moment
@@ -112,21 +113,7 @@ public class FlipsideClient implements ClientModInitializer {
 		} catch (IOException | com.google.gson.JsonParseException e) {
 			LOG.warn("could not read your last searches", e);
 		}
-		try {
-			ORDERS.load(stateFile());
-		} catch (IOException | RuntimeException e) {
-			System.err.println("[Flipside] could not load saved orders: " + e);
-		}
-		try {
-			ORDERS.ledger.load(profitFile());
-		} catch (IOException | RuntimeException e) {
-			System.err.println("[Flipside] could not load the profit file, starting a new one: " + e);
-			try {
-				Files.move(profitFile(), profitFile().resolveSibling("flipside-profit.broken.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-			} catch (IOException again) {
-				System.err.println("[Flipside] could not keep the old one: " + again);
-			}
-		}
+		PROFILES.start(ORDERS);
 
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> dispatcher.register(
 				ClientCommands.literal("flips")
@@ -221,6 +208,11 @@ public class FlipsideClient implements ClientModInitializer {
 			if (overlay) return;
 			String text = message.getString().replaceAll("§.", "");
 			if (text.startsWith("You need the Cookie Buff")) Minecraft.getInstance().schedule(Terminal::noCookie);
+			profile(text);
+		});
+		// other mods can hide the messages about the profile
+		ClientReceiveMessageEvents.GAME_CANCELED.register((message, overlay) -> {
+			if (!overlay) profile(message.getString().replaceAll("§.", ""));
 		});
 		ClientReceiveMessageEvents.ALLOW_GAME.register((message, overlay) -> overlay || !replaced(message.getString().replaceAll("§.", "")));
 
@@ -290,8 +282,6 @@ public class FlipsideClient implements ClientModInitializer {
 		}
 		spending();
 		if (Set.of("budget", "coins", "keep", "tax", "maxHours", "minHourly", "risk", "maxZ", "minProfit", "minPrice", "maxPrice").contains(key)) changed = true;
-		// a shorter list is there already
-		if (key.equals("top") && SCANS.values().stream().anyMatch(s -> s.top() < top)) changed = true;
 	}
 
 	/** Takes the settings out of the config, so that the defaults count. Keeps what you collected and what the mod learned. */
@@ -310,7 +300,8 @@ public class FlipsideClient implements ClientModInitializer {
 		save();
 		try {
 			String when = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"));
-			if (Files.exists(profitFile())) Files.copy(profitFile(), profitFile().resolveSibling("flipside-profit-" + when + ".json"));
+			Path file = PROFILES.profit();
+			if (Files.exists(file)) Files.copy(file, file.resolveSibling(file.getFileName().toString().replace(".json", "-" + when + ".json")));
 		} catch (IOException e) {
 			LOG.error("could not copy the profit file", e);
 			return false;
@@ -345,9 +336,13 @@ public class FlipsideClient implements ClientModInitializer {
 		values = null;
 	}
 
-	/** Scans again if the settings changed since the last scan. */
+	/**
+	 * Scans again if the settings changed since the last scan, or if this list is out of date or was made for fewer flips than you want now.
+	 * That can also happen while a scan is running, so it is looked at all the time. After a failed scan only a button tries again.
+	 */
 	static void scanIfChanged(Kind kind) {
-		if (changed) scan(kind);
+		Scan last = SCANS.get(kind);
+		if (changed || scanError == null && last != null && (last.at() == 0 || last.top() < top)) scan(kind);
 	}
 
 	static boolean hidden(String id) {
@@ -422,6 +417,30 @@ public class FlipsideClient implements ClientModInitializer {
 		return true;
 	}
 
+	/** Changes to the orders and the profit of another profile if this message is about one. */
+	private static void profile(String text) {
+		boolean before = !PROFILES.name().isEmpty(), other;
+		try {
+			other = PROFILES.seen(text, ORDERS);
+		} catch (IOException | RuntimeException e) {
+			LOG.error("could not save the profile", e);
+			Minecraft.getInstance().schedule(() -> say("Could not save your orders: " + e.getMessage()));
+			return;
+		}
+		if (!other) return;
+		plannedAt = 0;
+		int open = ORDERS.open.size();
+		String now = "profile " + PROFILES.name();
+		Minecraft.getInstance().schedule(() -> say(before ? "Now showing " + now + ": " + (open == 0 ? "no open orders." : open == 1 ? "1 open order." : open + " open orders.")
+				: "Your orders and profit are now kept for each SkyBlock profile. What you had so far belongs to " + now + "."));
+		background("flipside-check", FlipsideClient::checkOrders);
+	}
+
+	/** The SkyBlock profile whose orders and profit are shown, or empty if it isn't known yet. */
+	static String profile() {
+		return PROFILES.name();
+	}
+
 	static void say(String text) {
 		Minecraft client = Minecraft.getInstance();
 		if (client.player != null) client.player.sendSystemMessage(Component.literal("[Flipside] " + text));
@@ -439,14 +458,6 @@ public class FlipsideClient implements ClientModInitializer {
 	static String limits() {
 		return String.format(Locale.US, "Slots %d/%d | daily limit %.2fB of 15B",
 				ORDERS.open.size(), settings(0).slots(), ORDERS.used() / 1e9);
-	}
-
-	private static Path stateFile() {
-		return FabricLoader.getInstance().getConfigDir().resolve("flipside-state.json");
-	}
-
-	private static Path profitFile() {
-		return FabricLoader.getInstance().getConfigDir().resolve("flipside-profit.json");
 	}
 
 	/** Notes how fast the bazaar trades the items of new orders, to compare with how fast yours trade. */
@@ -472,8 +483,7 @@ public class FlipsideClient implements ClientModInitializer {
 
 	private static void save() {
 		try {
-			ORDERS.save(stateFile());
-			ORDERS.ledger.save(profitFile());
+			PROFILES.save(ORDERS);
 		} catch (IOException e) {
 			say("Could not save your orders: " + e.getMessage());
 		}

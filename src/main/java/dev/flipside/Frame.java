@@ -1,7 +1,6 @@
 package dev.flipside;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -9,7 +8,7 @@ import java.util.Locale;
 
 import static dev.flipside.Draw.*;
 
-/** What is around the pages: the bars at the top and the bottom, the popups and the card for an outbid order. */
+/** What is around the pages: the bar at the top, the popups and the card for an outbid order. */
 final class Frame extends Part {
 	static final int OUTBID = 45; // how high the popup is
 
@@ -21,7 +20,7 @@ final class Frame extends Part {
 		super(terminal);
 	}
 
-	void topBar(GuiGraphicsExtractor g) {
+	void topBar(GuiGraphicsExtractor g, Data.Snapshot live) {
 		g.fill(0, 0, terminal.vw, TOP, BAR);
 		g.fill(0, TOP - 1, terminal.vw, TOP, LINE);
 		logo(g, PAD, 7);
@@ -44,7 +43,19 @@ final class Frame extends Part {
 		textRight(g, "Daily limit", right, y, DIM);
 		right -= this.font.width("Daily limit") + 16;
 		textRight(g, FlipsideClient.purse(), right, y, GOLD);
-		textRight(g, "Purse", right - this.font.width(FlipsideClient.purse()) - 6, y, DIM);
+		right -= this.font.width(FlipsideClient.purse()) + 6;
+		textRight(g, "Purse", right, y, DIM);
+		// new ones come every few seconds, so this only shows if something is wrong
+		long old = live == null ? 0 : (System.currentTimeMillis() - live.at()) / 1000;
+		if (old > 60) {
+			right -= this.font.width("Purse") + 16;
+			String late = "Prices " + (old < 120 ? old + " s" : old / 60 + " min") + " old";
+			textRight(g, late, right, y, GOLD);
+			right += this.font.width("Purse") - this.font.width(late);
+		}
+		// whose orders and profit these are
+		int nameX = PAD + 23 + this.font.width("Flipside") + 8, room = right - this.font.width("Purse") - 16 - nameX;
+		if (room >= 30) text(g, fit(FlipsideClient.profile(), room), nameX, y, DIM);
 	}
 
 	/** Opens a page, or goes back to the graph if it is open. */
@@ -56,35 +67,9 @@ final class Frame extends Part {
 		});
 	}
 
-	void bottomBar(GuiGraphicsExtractor g, Data.Snapshot live) {
-		int y = terminal.vh - BOTTOM;
-		g.fill(0, y, terminal.vw, terminal.vh, BAR);
-		g.fill(0, y, terminal.vw, y + 1, LINE);
-		if (FlipsideClient.scanning()) icon(g, terminal.vw - PAD - 50, y + 3, 50, 15, DOTS, 0, false, () -> FlipsideClient.scan(terminal.kind));
-		else chip(g, terminal.vw - PAD - 50, y + 3, 50, 15, "Rescan", false, () -> FlipsideClient.scan(terminal.kind));
-		int right = terminal.vw - PAD - 60;
-		String[] info = {"History: sky.coflnet.com", live == null ? "Prices loading" : "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old",
-				"Tax " + plain(FlipsideClient.tax() * 100) + "%"};
-		for (String part : info) {
-			textRight(g, part, right, y + 7, DIM);
-			right -= this.font.width(part) + 12;
-		}
-		// your order slots, as inventory slots with the item in them
-		text(g, "Slots", PAD, y + 7, DIM);
-		int x = PAD + this.font.width("Slots") + 6, slots = FlipsideClient.slots(), step = Math.max(5, Math.min(16, (right - x) / slots));
-		List<Orders.Order> open = FlipsideClient.orders().open;
-		for (int i = 0; i < slots; i++) {
-			Orders.Order o = i < open.size() ? open.get(i) : null;
-			String id = o == null || live == null ? null : live.idByName().get(o.name);
-			int sx = x + i * step, size = step - 1, sy = y + 1 + (BOTTOM - 1 - size) / 2;
-			slot(g, sx, sy, size, id == null ? ItemStack.EMPTY : icons.of(id), o == null ? 0 : o.outbid && !o.filled ? GOLD : o.filled ? TEXT : 0xFF6B6F76);
-			if (id != null) hits.add(new Hit(sx, sy, size, size, () -> terminal.select(id)));
-		}
-	}
-
 	void toast(GuiGraphicsExtractor g) {
 		if (cookieNote != null) {
-			int x = LEFT + 16, y = terminal.vh - BOTTOM - 40, w = 270;
+			int x = LEFT + 16, y = terminal.vh - 120, w = 270; // above the plan, also when that has ingredients
 			box(g, x, y, w, 33, RAISED, GOLD);
 			text(g, "This needs an active Booster Cookie", x + 8, y + 6, GOLD);
 			text(g, fit("At the Hub's Bazaar, " + cookieNote, w - 38), x + 8, y + 20, TEXT);
