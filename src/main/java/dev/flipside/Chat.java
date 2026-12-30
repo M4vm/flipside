@@ -21,7 +21,7 @@ import java.util.UUID;
 
 /** The mod's own chat lines for the bazaar: one line with the item's icon, and a card with the details when you point at it. */
 final class Chat {
-	private static final int BUY = 0x5EE6C1, SELL = 0x7FB8FF, COINS = 0xFFCC66, LOSS = 0xFF7A85, TEXT = 0xF2F2F4, LABEL = 0xA6A6AE, QUIET = 0x85858F;
+	static final int BUY = 0x5EE6C1, SELL = 0x7FB8FF, COINS = 0xFFCC66, LOSS = 0xFF7A85, TEXT = 0xF2F2F4, LABEL = 0xA6A6AE, QUIET = 0x85858F;
 
 	private Chat() {}
 
@@ -81,6 +81,15 @@ final class Chat {
 		return finish(line, card, o.name);
 	}
 
+	static Component reached(Alerts.Alert a) {
+		String name = Flips.shownName(a.id);
+		MutableComponent line = Component.empty().append(icon(name)), card = title(name);
+		line.append(text("Alert ", COINS)).append(text(name, TEXT)).append(text("  " + a.moved() + " ", QUIET)).append(text(Draw.price(a.reachedPrice), TEXT));
+		row(card, a.sell ? "Sell offer now" : "Buy order now", Draw.price(a.reachedPrice), TEXT);
+		row(card, "Your alert", Draw.price(a.price), COINS);
+		return finish(line, card, name);
+	}
+
 	private static MutableComponent finish(MutableComponent line, MutableComponent card, String name) {
 		card.append(text("\n\nClick for the graph", COINS));
 		return line.withStyle(s -> s.withHoverEvent(new HoverEvent.ShowText(card)).withClickEvent(new ClickEvent.RunCommand("/flips item " + name)));
@@ -97,15 +106,15 @@ final class Chat {
 		return Component.empty().append(icon(name)).append(bold(name, TEXT));
 	}
 
-	private static void row(MutableComponent card, String label, String value, int color) {
+	static void row(MutableComponent card, String label, String value, int color) {
 		card.append(text("\n" + label + "  ", LABEL)).append(text(value, color));
 	}
 
-	private static MutableComponent text(String s, int color) {
+	static MutableComponent text(String s, int color) {
 		return Component.literal(s).withStyle(style -> style.withColor(color));
 	}
 
-	private static MutableComponent bold(String s, int color) {
+	static MutableComponent bold(String s, int color) {
 		return text(s, color).withStyle(style -> style.withBold(true));
 	}
 

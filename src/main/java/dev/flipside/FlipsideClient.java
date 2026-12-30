@@ -73,7 +73,7 @@ public class FlipsideClient implements ClientModInitializer {
 	private static double baseTax = 0.0125, baseShare = 0.1;
 	private static String purse = "-";
 	private static long purseAt;
-	private static Forecast.Style forecastStyle = Forecast.Style.BAR;
+	private static Forecast.Style forecastStyle = Forecast.Style.BRACKETS;
 	private static boolean forecastShown = true;
 	private static Forecast.Span forecastSpan = Forecast.Span.DAY;
 	private static final Set<String> FAVORITES = new java.util.LinkedHashSet<>(); // item ids
@@ -99,9 +99,14 @@ public class FlipsideClient implements ClientModInitializer {
 	}
 	/** What the terminal can open with. */
 	static final Searches SEARCHES = new Searches();
+	private static final Alerts ALERTS = new Alerts();
+	static final long OLD_PRICES = 60_000; // prices older than this say nothing about an alert
+	private static long comparedAt; // the time of the prices the alerts were last compared with
 	static final List<String> TABS = List.of("flips", "npc", "craft", "favorites");
 	/** The sounds for outbid alerts, by their name in the config. */
 	static final List<String> SOUNDS = List.of("arrow", "bell", "pling", "chime", "orb");
+	private static KeyMapping key; // opens and closes the terminal
+	private static boolean keyReady = true; // false until it is let go: a key that is held down is sent again and again
 	private static final Pattern PURSE = Pattern.compile("(?:Purse|Piggy): ([0-9,]+)");
 
 	@Override
@@ -112,6 +117,11 @@ public class FlipsideClient implements ClientModInitializer {
 			SEARCHES.load(searchFile());
 		} catch (IOException | com.google.gson.JsonParseException e) {
 			LOG.warn("could not read your last searches", e);
+		}
+		try {
+			ALERTS.load(alertFile());
+		} catch (IOException e) {
+			LOG.warn("could not read your price alerts", e);
 		}
 		PROFILES.start(ORDERS);
 
@@ -147,6 +157,15 @@ public class FlipsideClient implements ClientModInitializer {
 						.then(ClientCommands.literal("stock").executes(context -> {
 							Minecraft client = Minecraft.getInstance();
 							client.schedule(() -> client.gui.setScreen(new Terminal(Kind.FLIP, Terminal.Page.STOCK)));
+							return 1;
+						}))
+						.then(ClientCommands.literal("alerts").executes(context -> {
+							Minecraft client = Minecraft.getInstance();
+							client.schedule(() -> {
+								Terminal t = new Terminal(Kind.FLIP);
+								t.tab = Terminal.Tab.ALERTS;
+								client.gui.setScreen(t);
+							});
 							return 1;
 						}))
 						.then(ClientCommands.literal("item").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(context -> {
@@ -187,7 +206,7 @@ public class FlipsideClient implements ClientModInitializer {
 							return 1;
 						}))));
 
-		KeyMapping key = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flipside.open", InputConstants.KEY_B,
+		key = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.flipside.open", InputConstants.KEY_B,
 				KeyMapping.Category.register(Identifier.fromNamespaceAndPath("flipside", "main"))));
 		Pointer.register();
 		Hud.register();
@@ -197,11 +216,21 @@ public class FlipsideClient implements ClientModInitializer {
 			Pointer.tick(client);
 			OrderMenu.tick(client);
 			Panel.tick(client);
+			Welcome.tick(client);
 			// chat lines need the items' names for their icons, so load them before the first one
 			if (!itemsKnown && client.player != null && client.player.tickCount % 20 == 0 && onSkyblock()) itemsKnown = Data.live() != null;
 			boolean pressed = false;
 			while (key.consumeClick()) pressed = true;
-			if (pressed && client.player != null && client.gui.screen() == null) openFirst();
+			// while the terminal is open it gets the key instead
+			if (!keyReady && !(client.gui.screen() instanceof Terminal)) {
+				// Minecraft takes a key that closed a screen for let go, this looks at the keyboard again
+				if (client.gui.screen() == null) KeyMapping.setAll();
+				if (!key.isDown()) keyReady = true;
+			}
+			if (pressed && keyReady && client.player != null && client.gui.screen() == null) {
+				keyReady = false;
+				openFirst();
+			}
 		});
 
 		ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
@@ -223,6 +252,7 @@ public class FlipsideClient implements ClientModInitializer {
 		});
 		apply();
 		timer.scheduleWithFixedDelay(FlipsideClient::checkOrders, 10, 30, TimeUnit.SECONDS);
+		timer.scheduleWithFixedDelay(FlipsideClient::checkAlerts, 15, 30, TimeUnit.SECONDS);
 		timer.scheduleWithFixedDelay(FlipsideClient::cleanCache, 0, 30, TimeUnit.MINUTES);
 	}
 
@@ -431,14 +461,35 @@ public class FlipsideClient implements ClientModInitializer {
 		plannedAt = 0;
 		int open = ORDERS.open.size();
 		String now = "profile " + PROFILES.name();
-		Minecraft.getInstance().schedule(() -> say(before ? "Now showing " + now + ": " + (open == 0 ? "no open orders." : open == 1 ? "1 open order." : open + " open orders.")
-				: "Your orders and profit are now kept for each SkyBlock profile. What you had so far belongs to " + now + "."));
+		// no profile was known, so this is the first time on SkyBlock with the mod
+		if (!before) Welcome.soon();
+		if (before) {
+			Minecraft.getInstance().schedule(() -> say("Now showing " + now + ": " + (open == 0 ? "no open orders." : open == 1 ? "1 open order." : open + " open orders.")));
+		} else if (open > 0 || !ORDERS.ledger.items().isEmpty() || !ORDERS.ledger.held().isEmpty()) {
+			Minecraft.getInstance().schedule(() -> say("Your orders and profit are now kept for each SkyBlock profile. What you had so far belongs to " + now + "."));
+		}
 		background("flipside-check", FlipsideClient::checkOrders);
 	}
 
 	/** The SkyBlock profile whose orders and profit are shown, or empty if it isn't known yet. */
 	static String profile() {
 		return PROFILES.name();
+	}
+
+	/** True if this is the key that opens the terminal, pressed anew. */
+	static boolean closes(net.minecraft.client.input.KeyEvent pressed) {
+		if (!keyReady || !key.matches(pressed)) return false;
+		keyReady = false;
+		return true;
+	}
+
+	static void released(net.minecraft.client.input.KeyEvent let) {
+		if (key.matches(let)) keyReady = true;
+	}
+
+	/** The key that opens the terminal, or the command if it has none. */
+	static String keyName() {
+		return key.isUnbound() ? "/flips" : key.getTranslatedKeyMessage().getString();
 	}
 
 	static void say(String text) {
@@ -785,7 +836,10 @@ public class FlipsideClient implements ClientModInitializer {
 		baseShare = s.share();
 		Minecraft client = Minecraft.getInstance();
 		// run after the chat screen has closed
-		client.schedule(() -> client.gui.setScreen(new Terminal(kind)));
+		client.schedule(() -> {
+			if (!key.isDown()) keyReady = true; // a quick press is over before the terminal could notice
+			client.gui.setScreen(new Terminal(kind));
+		});
 	}
 
 	/** Shows the vote leader and how prices moved in that mayor's past terms. */
@@ -884,6 +938,75 @@ public class FlipsideClient implements ClientModInitializer {
 		}
 	}
 
+	/** Runs every 30 s, but only asks for prices while an alert waits. */
+	private static void checkAlerts() {
+		try {
+			Minecraft client = Minecraft.getInstance();
+			if (!client.submit(() -> client.player != null && ALERTS.anyWaiting()).join()) return;
+			Data.Snapshot live = Data.latest();
+			client.execute(() -> compareAlerts(live));
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (IOException | RuntimeException e) {
+			// try again on the next run; an escaped exception would stop the timer
+		}
+	}
+
+	/** Compares the price alerts with new prices and tells about the ones that were reached. Cheap to call for every frame. */
+	static void compareAlerts(Data.Snapshot live) {
+		Minecraft client = Minecraft.getInstance();
+		long now = System.currentTimeMillis();
+		if (live == null || live.at() == comparedAt || now - live.at() > OLD_PRICES || client.player == null) return;
+		comparedAt = live.at();
+		List<Alerts.Alert> reached = ALERTS.check(live.prices(), now);
+		if (reached.isEmpty()) return;
+		saveAlerts();
+		for (Alerts.Alert a : reached) {
+			if (chatLines) client.player.sendSystemMessage(Chat.reached(a));
+			else sayLink("Price alert: " + Flips.shownName(a.id) + ", " + a.moved() + " " + Flips.price(a.reachedPrice) + ".", "/flips item " + Flips.shownName(a.id));
+		}
+		alertSound();
+	}
+
+	static Alerts alerts() {
+		return ALERTS;
+	}
+
+	/** False if there is nothing to wait for: no price, or it is there already. */
+	static boolean addAlert(String id, boolean sell, double price, double now) {
+		if (ALERTS.add(id, sell, price, now, System.currentTimeMillis()) == null) return false;
+		saveAlerts();
+		return true;
+	}
+
+	static void alertAgain(Alerts.Alert a) {
+		ALERTS.again(a, System.currentTimeMillis());
+		saveAlerts();
+	}
+
+	static void removeAlert(Alerts.Alert a) {
+		ALERTS.remove(a);
+		saveAlerts();
+	}
+
+	/** The list of alerts is on screen. */
+	static void alertsSeen() {
+		if (ALERTS.seen()) saveAlerts();
+	}
+
+	private static void saveAlerts() {
+		try {
+			ALERTS.save(alertFile());
+		} catch (IOException e) {
+			LOG.error("could not save your price alerts", e);
+			say("Could not save your price alerts: " + e.getMessage());
+		}
+	}
+
+	private static Path alertFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("flipside-alerts.json");
+	}
+
 	/** Your last searches without the one in this menu's title. A new one is saved. */
 	static List<String> searches(String title) {
 		List<String> old = SEARCHES.before(null);
@@ -913,7 +1036,7 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("slots", "14");
 		p.setProperty("tax", "0.0125");
 		p.setProperty("share", "0.1");
-		p.setProperty("maxHours", "2");
+		p.setProperty("maxHours", "1");
 		p.setProperty("minHourly", "100");
 		p.setProperty("risk", "1.0");
 		p.setProperty("maxZ", "3.0");
@@ -924,14 +1047,14 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("hudY", "4");
 		p.setProperty("forecast", "true");
 		p.setProperty("forecastHours", "24");
-		p.setProperty("forecastStyle", "bar");
+		p.setProperty("forecastStyle", "brackets");
 		p.setProperty("keep", "0");
 		p.setProperty("hidden", "");
 		p.setProperty("alertSound", "true");
-		p.setProperty("alertTone", "arrow");
+		p.setProperty("alertTone", "bell");
 		p.setProperty("alertVolume", "100");
 		p.setProperty("alertFrom", "1");
-		p.setProperty("top", "12");
+		p.setProperty("top", "10");
 		p.setProperty("minProfit", "0");
 		p.setProperty("minPrice", "0");
 		p.setProperty("maxPrice", "0");
@@ -969,8 +1092,8 @@ public class FlipsideClient implements ClientModInitializer {
 		Properties p = config();
 		return new Flips.Settings(coins > 0 ? coins : number(p, "coins", 10_000_000),
 				(int) Math.max(1, number(p, "slots", 14)), number(p, "tax", 0.0125),
-				Math.max(0.001, number(p, "share", 0.1)), number(p, "maxHours", 2),
-				number(p, "minHourly", 100), number(p, "risk", 1), number(p, "maxZ", 3), (int) Math.clamp(number(p, "top", 12), 1, 50));
+				Math.max(0.001, number(p, "share", 0.1)), number(p, "maxHours", 1),
+				number(p, "minHourly", 100), number(p, "risk", 1), number(p, "maxZ", 3), (int) Math.clamp(number(p, "top", 10), 1, 50));
 	}
 
 	/** For chat messages: includes the current mayor's tax. */

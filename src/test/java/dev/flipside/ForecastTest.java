@@ -95,7 +95,7 @@ public class ForecastTest {
 		var seen = EnumSet.noneOf(Forecast.Style.class); var style = Forecast.Style.BAR;
 		do { check(seen.add(style), "a style comes up twice"); check(Forecast.Style.of(style.label.toLowerCase()) == style, "saved and read back"); style = style.next(); } while (style != Forecast.Style.BAR);
 		check(seen.size() == 4, "the button reaches every style");
-		check(Forecast.Style.of(" Lines ") == Forecast.Style.LINES && Forecast.Style.of("pie") == Forecast.Style.BAR && Forecast.Style.of(null) == Forecast.Style.BAR, "typed by hand or missing");
+		check(Forecast.Style.of(" Lines ") == Forecast.Style.LINES && Forecast.Style.of("pie") == Forecast.Style.BRACKETS && Forecast.Style.of(null) == Forecast.Style.BRACKETS, "typed by hand or missing");
 		System.out.println("all forecast tests passed");
 	}
 }

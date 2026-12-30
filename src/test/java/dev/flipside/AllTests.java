@@ -16,6 +16,7 @@ public class AllTests {
 		ProfilesTest.main(args);
 		CacheTest.main(args);
 		SearchesTest.main(args);
+		AlertsTest.main(args);
 		MenuLookTest.main(args);
 	}
 }

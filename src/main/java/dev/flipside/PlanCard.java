@@ -22,7 +22,7 @@ final class PlanCard extends Part {
 		// an item from the search or the favorites is worked out here, with live prices
 		Market.Price p = live == null || terminal.selected == null ? null : live.prices().get(terminal.selected);
 		if (p == null) return bottom + PAD;
-		FlipsideClient.Entry entry = entries.stream().filter(e -> e.flip().id().equals(terminal.selected)).findFirst().orElse(null);
+		FlipsideClient.Entry entry = entry(entries);
 		Flips.Settings now = FlipsideClient.planning();
 		Flips.Flip f = entry != null ? entry.flip() : Flips.plan(terminal.selected, p, now.anyTime());
 		FlipsideClient.Kind kind = entry == null ? FlipsideClient.Kind.FLIP : entry.kind();
@@ -37,7 +37,8 @@ final class PlanCard extends Part {
 				: FlipsideClient.usesPurse() ? kept > 0 ? compact(kept) + " is kept back" : "" : "For " + compact(now.coins()) + " coins, not your purse";
 		List<Market.Need> needs = entry == null ? List.of() : entry.ingredients().subList(0, Math.min(3, entry.ingredients().size()));
 		List<String> steps = entry == null ? List.of() : steps(entry);
-		int height = 49 + (needs.isEmpty() ? 0 : 13) + (steps.isEmpty() ? 0 : 13), y = bottom - height, buttonW = 104;
+		int rows = (note.isEmpty() ? 0 : 1) + (needs.isEmpty() ? 0 : 1) + (steps.isEmpty() ? 0 : 1);
+		int height = rows == 0 ? 35 : 36 + rows * 13, y = bottom - height, buttonW = 104;
 		box(g, x, y, w, height, CARD, LINE);
 
 		int column = (w - 16 - buttonW - 8) / 5, at = x + 8;
@@ -52,15 +53,12 @@ final class PlanCard extends Part {
 		}
 		openButton(g, x + w - 8 - buttonW, y + 9, buttonW, () -> terminal.open(entry == null ? Flips.shownName(terminal.selected) : entry.name(), entry));
 
-		// how often the best price gets beaten, and what limits the quantity
+		// what limits the quantity
 		int row = y + 34;
-		Rivals.Rating rating = rivals(terminal.selected, p, kind);
-		bars(g, rating.level(), x + 8, row);
-		String outbid = "Outbid " + rating.every();
-		text(g, outbid, x + 20, row, rating.level() == Rivals.Level.HIGH ? GOLD : DIM);
-		int noteX = x + 20 + this.font.width(outbid) + 14;
-		text(g, fit(note, x + w - 8 - noteX), noteX, row, DIM);
-		row += 13;
+		if (!note.isEmpty()) {
+			text(g, fit(note, w - 16), x + 8, row, DIM);
+			row += 13;
+		}
 		int needW = needs.isEmpty() ? 0 : (w - 16) / needs.size(), needX = x + 8;
 		for (Market.Need need : needs) {
 			String name = Flips.shownName(need.id());
@@ -78,6 +76,22 @@ final class PlanCard extends Part {
 		if (!needs.isEmpty()) row += 13;
 		if (!steps.isEmpty()) text(g, fit(String.join(". ", steps), w - 16), x + 8, row, DIM);
 		return y;
+	}
+
+	/** The open item in the list of flips, or null if it isn't there. */
+	private FlipsideClient.Entry entry(List<FlipsideClient.Entry> entries) {
+		return entries.stream().filter(e -> e.flip().id().equals(terminal.selected)).findFirst().orElse(null);
+	}
+
+	/** How often the best price of the open item gets beaten, ending at the right. Returns how wide it is. */
+	int competition(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Market.Price p, int right, int y) {
+		FlipsideClient.Entry entry = entry(entries);
+		Rivals.Rating rating = rivals(terminal.selected, p, entry == null ? FlipsideClient.Kind.FLIP : entry.kind());
+		String outbid = "Outbid " + rating.every();
+		int w = 12 + this.font.width(outbid);
+		bars(g, rating.level(), right - w, y);
+		text(g, outbid, right - w + 12, y, rating.level() == Rivals.Level.HIGH ? GOLD : DIM);
+		return w;
 	}
 
 	/** A number with its name above. A price that is too long is shortened. */

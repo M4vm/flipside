@@ -65,9 +65,10 @@ final class Graph extends Part {
 		switch (terminal.tab) {
 			case BOOK -> terminal.plan.book(g, live, x, y, w, h);
 			case ORDERS -> terminal.plan.orderList(g, live, x, y, w, h);
+			case ALERTS -> terminal.alerts.draw(g, live, x, y, w, h);
 			default -> {
 				Forecast.Style style = FlipsideClient.forecastStyle();
-				int chartY = terminal.tab == Terminal.Tab.GRAPH && price != null ? above(g, price, points, shown, forecast, style, x, y, w) : y;
+				int chartY = terminal.tab == Terminal.Tab.GRAPH && price != null ? above(g, entries, price, points, shown, forecast, style, x, y, w) : y;
 				// a day ahead would squash the graph of one hour
 				boolean drawn = shown && style != Forecast.Style.BAR && (range != Data.Range.HOUR || span == Forecast.Span.HOUR);
 				chart(g, points, check, drawn ? forecast : null, shown ? margin : null, style, price, ownPrices(live), x, chartY, w, h - (chartY - y));
@@ -128,8 +129,8 @@ final class Graph extends Part {
 			text(g, tab.label, at, y + 4, on || over(at - 6, y, labelW + 12, 17) ? TEXT : DIM);
 			if (on) g.fill(at, y + 15, at + labelW, y + 17, FlipsideClient.accent());
 			hits.add(new Hit(at - 6, y, labelW + 12, 17, () -> terminal.tab = tab));
-			// gold if an order needs you, white if there is something to claim
-			int dot = tab == Terminal.Tab.ORDERS ? PlanCard.waiting() : 0;
+			// gold if an order needs you, white if there is something to claim or an alert was reached
+			int dot = tab == Terminal.Tab.ORDERS ? PlanCard.waiting() : tab == Terminal.Tab.ALERTS && FlipsideClient.alerts().anyNew() ? TEXT : 0;
 			if (dot != 0) g.fill(at + labelW + 3, y + 4, at + labelW + 6, y + 7, dot);
 			at += labelW + 16;
 		}
@@ -145,21 +146,22 @@ final class Graph extends Part {
 		}
 	}
 
-	/** The range and what is known about the mayor, above the graph. Returns where the graph can start. */
-	private int above(GuiGraphicsExtractor g, Market.Price price, List<Data.Point> points, boolean shown, Forecast.Range forecast, Forecast.Style style, int x, int y, int w) {
+	/** The range, how often the price gets beaten, and what is known about the mayor, above the graph. Returns where the graph can start. */
+	private int above(GuiGraphicsExtractor g, List<FlipsideClient.Entry> entries, Market.Price price, List<Data.Point> points, boolean shown, Forecast.Range forecast, Forecast.Style style, int x, int y, int w) {
 		Forecast.Span span = FlipsideClient.forecastSpan();
+		int left = w - terminal.plan.competition(g, entries, price, x + w, y) - 14; // for the range, on the same line
 		if (shown) {
 			if (forecast == null) {
 				text(g, span == Forecast.Span.HOUR ? "No 1 h range without a day of history" : "No 24 h range without a week of history", x, y, DIM);
 			} else if (style == Forecast.Style.BAR) {
-				rangeBar(g, forecast, price.ask(), x, y, w);
+				rangeBar(g, forecast, price.ask(), x, y, left);
 			} else {
 				int last = Forecast.STEPS - 1;
 				text(g, fit(span.label + ": " + compactPrice(forecast.low()[last]) + " - " + compactPrice(forecast.high()[last]) + " (80%), "
-						+ (forecast.drifts() ? "may drift to " + compactPrice(forecast.middle()[last]) : "no clear direction"), w), x, y, DIM);
+						+ (forecast.drifts() ? "may drift to " + compactPrice(forecast.middle()[last]) : "no clear direction"), left), x, y, DIM);
 			}
-			y += 14;
 		}
+		y += 14;
 		if (points == null) return y;
 		for (String note : mayorNotes(price.ask())) {
 			text(g, fit(note, w), x, y, VIOLET);
@@ -178,7 +180,7 @@ final class Graph extends Part {
 		return notes;
 	}
 
-	/** Your open orders for the selected item, and what you paid for the ones you still have. */
+	/** Your open orders and alerts for the selected item, and what you paid for the ones you still have. */
 	private List<Own> ownPrices(Data.Snapshot live) {
 		List<Own> out = new ArrayList<>();
 		if (live == null || terminal.selected == null) return out;
@@ -192,6 +194,7 @@ final class Graph extends Part {
 		double paid = FlipsideClient.orders().ledger.paid(name == null ? Flips.shownName(terminal.selected) : name);
 		// a buy order that is partly claimed already has its line
 		if (paid > 0 && out.stream().noneMatch(o -> Math.abs(o.price() / paid - 1) < 0.0005)) out.add(new Own("Paid", paid));
+		for (Alerts.Alert a : FlipsideClient.alerts().of(terminal.selected).stream().limit(3).toList()) out.add(new Own("Alert", a.price));
 		out.sort(java.util.Comparator.comparingDouble(Own::price).reversed());
 		return out;
 	}

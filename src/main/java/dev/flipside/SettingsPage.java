@@ -117,7 +117,7 @@ final class SettingsPage extends Part {
 		int row = heading(g, x, y, w, "Outbid alerts");
 		row = steps(g, x, row, w, "Only from", "No alert while fewer items than this are at better prices", "alertFrom", AHEAD, v -> number(v) + " ahead");
 		boolean sound = !FlipsideClient.setting("alertSound").equalsIgnoreCase("false");
-		row = option(g, x, row, w, "Sound", "The chat line and the popup come either way", sound ? "On" : "Off", sound, () -> {
+		row = option(g, x, row, w, "Sound", "Also for price alerts. The chat line comes either way", sound ? "On" : "Off", sound, () -> {
 			FlipsideClient.set("alertSound", String.valueOf(!sound));
 			FlipsideClient.alertSound();
 		});

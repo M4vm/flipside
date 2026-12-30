@@ -23,7 +23,7 @@ public class Terminal extends Screen {
 
 	/** What the page of an item shows, one at a time. */
 	enum Tab {
-		GRAPH("Graph"), MARGIN("Margin"), BOOK("Order book"), ORDERS("My orders");
+		GRAPH("Graph"), MARGIN("Margin"), BOOK("Order book"), ORDERS("My orders"), ALERTS("Alerts");
 
 		final String label;
 
@@ -58,6 +58,7 @@ public class Terminal extends Screen {
 	private final SettingsPage settingsPage = new SettingsPage(this);
 	final MoneyPages money = new MoneyPages(this);
 	final PlanCard plan = new PlanCard(this);
+	final AlertsPage alerts = new AlertsPage(this);
 	final Frame frame = new Frame(this);
 
 	public Terminal(FlipsideClient.Kind kind) {
@@ -79,6 +80,7 @@ public class Terminal extends Screen {
 	@Override
 	protected void init() {
 		addWidget(list.search);
+		addWidget(alerts.price);
 		FlipsideClient.scanIfStale(kind);
 	}
 
@@ -124,6 +126,8 @@ public class Terminal extends Screen {
 		if (!settings) FlipsideClient.scanIfChanged(kind);
 		if (selected == null && !entries.isEmpty()) selected = entries.getFirst().flip().id();
 		if (live != null) FlipsideClient.orders().follow(live);
+		FlipsideClient.compareAlerts(live);
+		if (settings || page != Page.GRAPH || tab != Tab.ALERTS) alerts.hide();
 		frame.topBar(g, live);
 		list.draw(g, entries, live);
 		if (settings) {
@@ -190,9 +194,13 @@ public class Terminal extends Screen {
 	@Override
 	public boolean mouseClicked(MouseButtonEvent click, boolean doubled) {
 		double x = click.x() / mouseScaleX - left, y = click.y() / mouseScaleY - top;
-		boolean onSearch = list.search.mouseClicked(new MouseButtonEvent(x, y, click.buttonInfo()), doubled);
-		setFocused(onSearch ? list.search : null);
-		if (onSearch) return true;
+		MouseButtonEvent inside = new MouseButtonEvent(x, y, click.buttonInfo());
+		for (var field : List.of(list.search, alerts.price)) {
+			if (!field.mouseClicked(inside, doubled)) continue;
+			setFocused(field);
+			return true;
+		}
+		setFocused(null);
 		// last drawn is on top
 		for (int i = hits.size() - 1; i >= 0; i--) {
 			Part.Hit h = hits.get(i);
@@ -206,6 +214,11 @@ public class Terminal extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent key) {
+		if (alerts.price.isFocused() && (key.isEscape() || key.isConfirmation())) {
+			if (key.isConfirmation()) alerts.add();
+			else setFocused(null);
+			return true;
+		}
 		if (key.isEscape() && !list.search.getValue().isEmpty()) {
 			list.search.setValue("");
 			return true;
@@ -215,7 +228,7 @@ public class Terminal extends Screen {
 			setFocused(null);
 			return true;
 		}
-		if (!list.search.isFocused() && this.minecraft.options.keyInventory.matches(key)) {
+		if (!list.search.isFocused() && !alerts.price.isFocused() && (this.minecraft.options.keyInventory.matches(key) || FlipsideClient.closes(key))) {
 			onClose();
 			return true;
 		}
@@ -223,10 +236,17 @@ public class Terminal extends Screen {
 	}
 
 	@Override
+	public boolean keyReleased(KeyEvent key) {
+		FlipsideClient.released(key);
+		return super.keyReleased(key);
+	}
+
+	@Override
 	public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
 		if (page == Page.STOCK && mx >= Part.LEFT) money.stockScroll -= (int) Math.signum(scrollY);
 		else if (settings && mx >= Part.LEFT) settingsPage.hiddenScroll -= (int) Math.signum(scrollY);
 		else if (!settings && page == Page.GRAPH && tab == Tab.ORDERS && mx >= Part.LEFT) plan.orderScroll -= (int) Math.signum(scrollY);
+		else if (!settings && page == Page.GRAPH && tab == Tab.ALERTS && mx >= Part.LEFT) alerts.scroll -= (int) Math.signum(scrollY);
 		else list.scroll -= (int) Math.signum(scrollY);
 		return true;
 	}

@@ -104,10 +104,10 @@ final class Forecast {
 			return values()[(ordinal() + 1) % values().length];
 		}
 
-		/** From the config. Anything unknown gives the bar. */
+		/** From the config. Anything unknown gives the brackets, the default. */
 		static Style of(String name) {
 			for (Style s : values()) if (name != null && s.label.equalsIgnoreCase(name.trim())) return s;
-			return BAR;
+			return BRACKETS;
 		}
 	}
 
