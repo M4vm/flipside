@@ -170,6 +170,7 @@ Price history and the item list are kept in the `flipside-cache` folder next to 
 ## Good to know
 
 - This is an early release. The parts that read chat and the orders menu were mostly tested with recorded and made-up messages, so please [report](https://github.com/M4vm/flipside/issues) anything that looks wrong.
+- Flipside is made with AI: most of the code, the logo and the texts were made by [Claude](https://claude.com). [M4vm](https://github.com/M4vm) decides what gets built and tries it on Hypixel.
 - Profit only counts items that you both bought and sold on the bazaar while the mod was running.
 - Only the orders of the profile you are playing on are watched. The others wait until you switch back.
 - Craft flips don't check whether you have unlocked the recipe.
