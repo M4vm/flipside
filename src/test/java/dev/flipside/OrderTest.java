@@ -55,6 +55,8 @@ public class OrderTest {
 		menu(dir);
 		follow();
 		quote();
+		matched();
+		options();
 		System.out.println("all order tests passed");
 	}
 	static Orders.Listed read(String title, String... lore) { return Orders.listed(title, java.util.List.of(lore)); }
@@ -114,6 +116,32 @@ public class OrderTest {
 		check(told.alert(sold, asks(9, 60, 10, 100), 50) && !told.alert(sold, asks(9, 70, 10, 100), 50), "told once there are enough");
 		sold.outbid = false; // a new price from the menu
 		check(!told.alert(sold, asks(9, 5, 10, 100), 50) && told.alert(sold, asks(9, 60, 10, 100), 50), "starts over");
+	}
+	static Data.Book sells(Data.Level... levels) { return new Data.Book(java.util.List.of(levels), java.util.List.of()); }
+	static void matched() {
+		var o = new Orders(); o.onChat("[Bazaar] Sell Offer Setup! 100x Coal for 990 coins.", 0.01); var coal = o.open.getFirst();
+		check(!o.look(coal, sells(new Data.Level(10, 100, 1), new Data.Level(11, 900, 4))) && !coal.matched && coal.status().equals("Best"), "alone");
+		check(!o.look(coal, sells(new Data.Level(10, 350, 2))) && coal.matched && coal.beside == 250 && coal.status().equals("Matched"), "shared: " + coal.beside);
+		coal.traded = 60; o.look(coal, sells(new Data.Level(10, 50, 2))); check(coal.matched && coal.beside == 10, "less than yours, but two orders: " + coal.beside);
+		o.look(coal, sells(new Data.Level(10, 5000, 1))); check(coal.matched, "yours isn't in the order book yet");
+		check(o.look(coal, sells(new Data.Level(9, 5, 1), new Data.Level(10, 5000, 3))) && !coal.matched && coal.beside == 0, "outbid is not matched");
+		o.onChat("[Bazaar] Sell Offer Setup! 40x Coal for 396 coins.", 0.01); coal.traded = 0;
+		o.look(coal, sells(new Data.Level(10, 140, 2))); check(!coal.matched, "both are yours");
+		o.look(coal, sells(new Data.Level(10, 200, 3))); check(coal.matched && coal.beside == 60, "two of yours and one more: " + coal.beside);
+		o.onChat("[Bazaar] Your Sell Offer for 100x Coal was filled!", 0.01); check(!coal.matched && coal.status().equals("Claim"), "filled");
+		o.onChat("[Bazaar] Buy Order Setup! 10x Wheat for 50 coins.", 0.01); var wheat = o.open.getLast();
+		o.look(wheat, new Data.Book(java.util.List.of(new Data.Level(5, 9, 9)), java.util.List.of(new Data.Level(5, 30, 2)))); check(wheat.matched && wheat.beside == 20, "buy orders look at buy orders");
+	}
+	static void options() {
+		// as the texts other mods look for, some over two lines
+		check(Orders.cancels(true, java.util.List.of("§7You will be refunded §62,000", "§6coins §7from §a2,000x §7missing", "§7items.", "", "§eClick to cancel!")) == 2000, "over two lines");
+		check(Orders.cancels(true, java.util.List.of("22x missing items.")) == 22 && Orders.cancels(true, java.util.List.of("from 1x missing item.")) == 1, "one line");
+		check(Orders.cancels(false, java.util.List.of("You will be refunded", "71,680x items.")) == 71680, "sell offer");
+		check(Orders.cancels(true, java.util.List.of("5x items.")) == 0 && Orders.cancels(false, java.util.List.of("5x missing items.")) == 0, "the other kind");
+		check(Orders.cancels(true, java.util.List.of("Cannot cancel order while there are", "goods to claim!")) == 0, "something to claim");
+		var o = new Orders(); o.onChat("[Bazaar] Buy Order Setup! 10x Wheat for 50 coins.", 0.01);
+		check(o.tracked(read("BUY Wheat", "Order amount: 10x", "Price per unit: 5 coins")) == o.open.getFirst() && o.tracked(read("BUY Wheat", "Order amount: 10x", "Price per unit: 5.1 coins")) == null
+				&& o.tracked(read("SELL Wheat", "Offer amount: 10x", "Price per unit: 5 coins")) == null, "the order of a menu's item");
 	}
 	static void quote() {
 		var o = new Orders(); var bids = java.util.List.of(new Data.Level(10, 5, 1), new Data.Level(9, 5, 1)); var asks = java.util.List.of(new Data.Level(12.5, 5, 1)); var book = new Data.Book(asks, bids);

@@ -20,6 +20,7 @@ final class Orders {
 		boolean alerted;   // you were told that it is outbid
 		boolean expired;   // too old, it no longer trades. Only the menu tells
 		boolean second;    // only your own other order is better
+		boolean matched;   // nobody is better, but someone else has the same price
 		boolean exact;     // the price comes from the menu
 		boolean found;     // read from the menu, so nobody knows how old it is
 		int claimed;       // taken out so far
@@ -31,6 +32,7 @@ final class Orders {
 		long filledAt;     // 0 if not known
 		transient boolean live; // the bazaar's order book shows how much of it is left
 		transient long ahead; // items other players have at better prices, which trade before yours
+		transient long beside; // items other players have at the same price, while matched
 
 		Order(boolean buy, int qty, String name, double price, long placedAt) {
 			this.placedAt = placedAt;
@@ -54,7 +56,7 @@ final class Orders {
 		}
 
 		String status() {
-			return filled ? "Claim" : expired ? "Expired" : outbid ? "Outbid" : second ? "2nd" : "Best";
+			return filled ? "Claim" : expired ? "Expired" : outbid ? "Outbid" : second ? "2nd" : matched ? "Matched" : "Best";
 		}
 
 		/** How much has traded, like "86%". Empty if nothing has, as far as known. */
@@ -118,6 +120,7 @@ final class Orders {
 	private static final Pattern PRICE = Pattern.compile("^Price per unit: ([\\d,.]+) coins?");
 	private static final Pattern CLAIMABLE = Pattern.compile("^You have ([\\d,.]+[kMB]?) (?:items?|coins?) to claim");
 	private static final Pattern OWNER = Pattern.compile("^By: (?:\\[[^]]+] )?(\\S+)");
+	private static final Pattern MISSING = Pattern.compile("([\\d,]+)x missing items?\\b"), BACK = Pattern.compile("([\\d,]+)x items?\\b");
 	private static final long SETTLED = 90_000; // Hypixel's data is up to a minute old
 	private static final long PART = 30 * 60_000; // an open order counts for the fill speed this often
 	private static final int DEEPEST = 30; // the most prices Hypixel sends for one side
@@ -266,7 +269,7 @@ final class Orders {
 			o.traded = Math.max(traded, o.claimed);
 			o.expired = l.expired() && !full;
 			if (full) o.filled = true; // if this is news, nobody knows when it happened
-			if (full || o.expired) o.outbid = o.second = false;
+			if (full || o.expired) o.outbid = o.second = o.matched = false;
 			if (!full && !o.expired && exact && o.rate > 0 && now - o.start() >= PART) {
 				measure(o, o.traded);
 				o.since = now;
@@ -343,7 +346,44 @@ final class Orders {
 			if (l.amount() > all) o.ahead += l.amount() - rest;
 		}
 		if (o.ahead > 0) o.second = false;
+		o.matched = false;
+		o.beside = 0;
+		if (o.ahead == 0 && !o.second) match(o, o.buy ? book.bids() : book.asks());
 		return o.ahead > 0;
+	}
+
+	/** Looks for other players at the price of an order that nobody beats. */
+	private void match(Order o, List<Data.Level> levels) {
+		for (Data.Level l : levels) {
+			if (Math.abs(l.price() - o.price) > o.tolerance()) continue;
+			long all = 0, rest = 0;
+			int own = 0;
+			for (Order x : open) {
+				if (x.filled || x.expired || x.buy != o.buy || !x.name.equals(o.name) || Math.abs(x.price - l.price()) > x.tolerance()) continue;
+				own++;
+				all += x.qty;
+				rest += x.qty - x.traded;
+			}
+			// more than all of yours counts too: right after placing it, yours isn't in the order book yet
+			if (l.orders() <= own && l.amount() <= all) continue;
+			o.matched = true;
+			o.beside += Math.max(0, l.amount() - rest);
+		}
+	}
+
+	/** The order you follow that the menu shows like this, or null. */
+	Order tracked(Listed l) {
+		return open.stream().filter(o -> o.buy == l.buy() && o.qty == l.qty() && o.name.equals(l.name()) && Math.abs(o.price - l.price()) < 0.06).findFirst().orElse(null);
+	}
+
+	/**
+	 * How many items you still miss (buy orders) or get back (sell offers), from the description of "Cancel Order" in the menu "Order options".
+	 * 0 if it doesn't say: an order can't be cancelled while there is something to claim.
+	 */
+	static int cancels(boolean buy, List<String> lore) {
+		// a sentence can go over two lines
+		Matcher m = (buy ? MISSING : BACK).matcher(clean(String.join(" ", lore)).replaceAll("\\s+", " "));
+		return m.find() ? (int) number(m.group(1)) : 0;
 	}
 
 	/** Whether to wait or to move this order, or null if it isn't outbid or a price is missing. The two numbers are the items per hour your own orders get. */
@@ -472,7 +512,7 @@ final class Orders {
 			open.stream().filter(o -> !o.filled && o.buy == buy && o.qty == qty && o.name.equals(name)).findFirst()
 					.ifPresent(o -> {
 						o.filled = true;
-						o.outbid = o.second = false;
+						o.outbid = o.second = o.matched = false;
 						o.traded = qty;
 						o.filledAt = clock.getAsLong();
 						event = new Event(What.FILLED, buy, name, qty, o.price * qty * (buy ? 1 : 1 - tax), o.price, 0, 0, o.age(o.filledAt));

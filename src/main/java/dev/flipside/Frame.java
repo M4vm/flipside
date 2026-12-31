@@ -101,18 +101,23 @@ final class Frame extends Part {
 		});
 	}
 
-	/** The numbers behind "wait or move", above the order. */
-	void adviceCard(GuiGraphicsExtractor g, Orders.Order o) {
+	/** The numbers behind "wait or move" or behind "Matched", above the order. */
+	void orderCard(GuiGraphicsExtractor g, Orders.Order o) {
 		Advice advice = FlipsideClient.advice(o);
-		if (advice == null) return;
-		List<Advice.Row> rows = new ArrayList<>(List.of(new Advice.Row(o.buy ? "Your buy order" : "Your sell offer", price(o.price), false),
-				new Advice.Row("Items ahead", number(o.ahead), false)));
-		rows.addAll(advice.rows());
-		int inner = this.font.width(advice.first());
+		if (advice == null && !o.matched) return;
+		String title = advice == null ? "Someone else has your price" : advice.first();
+		List<Advice.Row> rows = new ArrayList<>(List.of(new Advice.Row(o.buy ? "Your buy order" : "Your sell offer", price(o.price), false)));
+		if (advice != null) {
+			rows.add(new Advice.Row("Items ahead", number(o.ahead), false));
+			rows.addAll(advice.rows());
+		} else if (o.beside > 0) {
+			rows.add(new Advice.Row("Items of others", number(o.beside), false));
+		}
+		int inner = this.font.width(title);
 		for (Advice.Row r : rows) inner = Math.max(inner, this.font.width(r.label()) + 12 + this.font.width(r.value()));
 		int w = inner + 14, h = 25 + rows.size() * 11, x = Math.max(4, Math.min(terminal.mx + 8, terminal.vw - w - 4)), y = Math.max(TOP + 4, pointedY - h - 3);
 		box(g, x, y, w, h, BG, 0xFF5C6066);
-		text(g, advice.first(), x + 7, y + 7, GOLD);
+		text(g, title, x + 7, y + 7, advice == null ? TEXT : GOLD);
 		for (int i = 0; i < rows.size(); i++) {
 			Advice.Row r = rows.get(i);
 			text(g, r.label(), x + 7, y + 20 + i * 11, DIM);

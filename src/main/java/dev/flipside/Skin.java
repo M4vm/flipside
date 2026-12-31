@@ -5,7 +5,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
@@ -94,10 +93,7 @@ public final class Skin {
 	}
 
 	private static void order(int i, ItemStack stack) {
-		String title = stack.getHoverName().getString();
-		if (!Orders.isOrder(title)) return;
-		var lore = stack.get(DataComponents.LORE);
-		Orders.Listed listed = Orders.listed(title, lore == null ? List.of() : lore.lines().stream().map(Component::getString).toList());
+		Orders.Listed listed = OrderMenu.listed(stack);
 		if (listed == null) return;
 		traded[i] = (double) listed.traded() / listed.qty();
 		// co-op members' orders aren't followed, so nothing is known about their place

@@ -140,7 +140,7 @@ public class Terminal extends Screen {
 			}
 		}
 		if (!settings && page == Page.GRAPH) graph.reasonsCard(g);
-		if (frame.pointed != null) frame.adviceCard(g, frame.pointed);
+		if (frame.pointed != null) frame.orderCard(g, frame.pointed);
 		frame.toast(g);
 		g.pose().popMatrix();
 	}
@@ -156,6 +156,7 @@ public class Terminal extends Screen {
 	void open(String name, FlipsideClient.Entry entry) {
 		this.minecraft.gui.setScreen(null);
 		if (this.minecraft.player == null) return;
+		Panel.shop(PlanCard.shopping(entry));
 		// the panel next to the menu has these numbers, so chat only gets them without it
 		if (entry != null && FlipsideClient.setting("panel").equalsIgnoreCase("false")) {
 			Flips.Flip f = entry.flip();

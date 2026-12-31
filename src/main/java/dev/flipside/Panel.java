@@ -10,6 +10,7 @@ import net.minecraft.client.gui.screens.inventory.AbstractSignEditScreen;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.Container;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
@@ -18,12 +19,16 @@ import java.util.Set;
 
 /**
  * Prices of the item next to its bazaar menu, with buttons that copy a number. Pasting it into the sign is up to the player:
- * this never types and never clicks in the menu. Next to a search it lists your last ones, one click on them sends one /bz command.
+ * this never types and never clicks in the menu. Next to a search it lists your last ones, or what a craft flip needs, one click on them
+ * sends one /bz command. Next to "Order options" it has the numbers for placing that order again, or for flipping it.
  */
 final class Panel {
 	private static final int PAD = 7, NARROW = 106, WIDE = 150, GAP = 6, COPY = 37, ROW = 23, LINE = 11;
 	private static final String AMOUNT = "How many do you want?", BUY = "How much do you want to pay?", SELL = "At what price are you selling?";
 	private static final Set<String> STEPS = MenuLook.STEPS;
+	private static final String OPTIONS = "Order options";
+	private static final String[] TICK = {"......#", ".....#.", "#...#..", ".#.#...", "..#...."};
+	private static final long AGAIN = 10 * 60_000; // how long a cancelled order's amount is offered for the next one
 
 	private record Hit(int x, int y, int w, int h, Runnable action) {}
 
@@ -36,14 +41,21 @@ final class Panel {
 	private static long copiedAt, drawnAt, searchedAt;
 	private static float zoom = 1;  // units of the panel in Minecraft's units
 	private static int px, py, pw, ph; // where it is, in its own units
-	private static String plannedItem, plannedFor; // an ingredient from the terminal, and what it is for
-	private static int planned;
+	private static Shopping shopping; // what the craft flip from the terminal needs, null if there is none
+	private static Orders.Listed clicked; // the order you clicked last in the orders menu: its options don't say which one it is
+	private static String cancelled; // the item of the last buy order you cancelled, how many it didn't get, and when
+	private static int cancelledLeft;
+	private static long cancelledAt;
 
 	static void register() {
 		ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
 			if (!(screen instanceof ContainerScreen)) return;
 			// Minecraft also acts on letting go outside of the menu, so both stop here
-			ScreenMouseEvents.allowMouseClick(screen).register((same, click) -> !press(client, click.x(), click.y(), click.button()));
+			ScreenMouseEvents.allowMouseClick(screen).register((same, click) -> {
+				if (press(client, click.x(), click.y(), click.button())) return false;
+				note((ContainerScreen) screen, click.x(), click.y());
+				return true;
+			});
 			ScreenMouseEvents.allowMouseRelease(screen).register((same, click) -> {
 				boolean ours = pressed;
 				pressed = false;
@@ -56,14 +68,44 @@ final class Panel {
 	static void tick(Minecraft client) {
 		Screen screen = client.gui.screen();
 		idle = screen == null ? idle + 1 : 0;
-		if (idle > 20 || screen != null && !(screen instanceof ContainerScreen) && !(screen instanceof AbstractSignEditScreen)) item = null;
+		if (idle > 20 || screen != null && !(screen instanceof ContainerScreen) && !(screen instanceof AbstractSignEditScreen)) {
+			item = null;
+			clicked = null;
+		}
 	}
 
-	/** How many of an ingredient a craft from the terminal needs, so that the amount isn't for all your coins. */
-	static void plan(String id, int amount, String what) {
-		plannedItem = id;
-		planned = amount;
-		plannedFor = what;
+	/** Remembers which order was clicked. The click itself stays Minecraft's. */
+	private static void note(ContainerScreen screen, double x, double y) {
+		if (!OrderMenu.is(title(screen))) return;
+		clicked = null;
+		int rows = screen.getMenu().getRowCount();
+		double inX = x - (screen.width - 176) / 2, inY = y - (screen.height - 114 - rows * 18) / 2;
+		for (Slot s : screen.getMenu().slots.subList(0, rows * 9)) {
+			// as large as Minecraft takes a slot for clicks
+			if (inX >= s.x - 1 && inX < s.x + 17 && inY >= s.y - 1 && inY < s.y + 17) clicked = OrderMenu.listed(s.getItem());
+		}
+	}
+
+	private static String title(ContainerScreen screen) {
+		return screen.getTitle().getString().replaceAll("§.", "").strip();
+	}
+
+	/** What the flip that was opened in the terminal needs, null if it isn't a craft. */
+	static void shop(Shopping list) {
+		shopping = list;
+	}
+
+	/** Takes over what a bazaar message says about the shopping list and about a cancelled order. */
+	static void seen(Orders.Event e, String text) {
+		if (shopping != null) shopping.seen(e, text);
+		if (!e.buy() || e.name() == null) return;
+		if (e.what() == Orders.What.CANCELLED) {
+			cancelled = e.name();
+			cancelledLeft = e.qty();
+			cancelledAt = System.currentTimeMillis();
+		} else if (e.what() == Orders.What.PLACED && e.name().equals(cancelled)) {
+			cancelled = null;
+		}
 	}
 
 	/** True if the panel is on screen and touches this place, in Minecraft's units. */
@@ -139,17 +181,24 @@ final class Panel {
 	/** Skin calls this with the menu's background, so the tooltips of the menu stay on top. */
 	static void draw(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
 		if (FlipsideClient.setting("panel").equalsIgnoreCase("false")) return;
-		String title = screen.getTitle().getString().replaceAll("§.", "").strip();
+		String title = title(screen);
+		if (title.equals(OPTIONS)) {
+			options(client, screen, g, mouseX, mouseY);
+			return;
+		}
 		if (!STEPS.contains(title) && !title.contains("➜") && title.length() < 30) return; // a long name can push the arrow out of the title
 		Container menu = screen.getMenu().getContainer();
 		Data.Snapshot live = Data.live();
 		boolean known = about(menu, title, live);
 		if (!known && title.startsWith("Bazaar ➜ ")) {
 			List<String> last = FlipsideClient.searches(title);
-			if (last.isEmpty() || !place(client, screen, 2 * PAD + 10 + last.size() * 17)) return;
+			boolean shop = shopping != null && !shopping.done();
+			if (!shop && last.isEmpty() || !place(client, screen, 2 * PAD + 10 + (shop ? shopping.items.size() * 26 : last.size() * 17))) return;
 			g.pose().pushMatrix();
 			g.pose().scale(zoom, zoom);
-			searches(g, client.font, last, (int) Math.floor(mouseX / zoom), (int) Math.floor(mouseY / zoom));
+			int mx = (int) Math.floor(mouseX / zoom), my = (int) Math.floor(mouseY / zoom);
+			if (shop) shopping(g, client.font, mx, my);
+			else searches(g, client.font, last, mx, my);
 			g.pose().popMatrix();
 			return;
 		}
@@ -195,17 +244,92 @@ final class Panel {
 		}
 	}
 
-	private static void content(GuiGraphicsExtractor g, Font font, Data.Snapshot live, String name, double paid, Inflation.Check mark, Inflation.Check check, String title, int mx, int my) {
-		Market.Price p = live.prices().get(item);
-		Flips.Settings now = FlipsideClient.planning();
-		Orders.Quote quote = FlipsideClient.orders().quote(name, live.deep().get(item));
-		List<Data.Point> day = Data.current(item, Data.Range.DAY, true);
+	/** What the craft needs. A click searches for one of them, the cross goes back to the last searches. */
+	private static void shopping(GuiGraphicsExtractor g, Font font, int mx, int my) {
+		Draw.box(g, px, py, pw, ph, Draw.BG, Draw.QUIET);
+		int x = px + PAD, w = pw - 2 * PAD, y = py + PAD, h = 24;
+		g.text(font, fit(font, "For " + shopping.craft, w - 12), x, y, Draw.DIM, false);
+		boolean close = mx >= x + w - 8 && mx < x + w + 3 && my >= y - 2 && my < y + 9;
+		Draw.glyph(g, Draw.CROSS, x + w - 5, y + 1, close ? Draw.TEXT : Draw.DIM);
+		HITS.add(new Hit(x + w - 8, y - 2, 11, 11, () -> shopping = null));
+		y += 12;
+		for (Shopping.Item i : shopping.items) {
+			boolean over = mx >= x && mx < x + w && my >= y && my < y + h, done = i.left() == 0;
+			Draw.box(g, x, y, w, h, over ? Draw.RAISED : Draw.CARD, Draw.QUIET);
+			g.text(font, fit(font, i.name, w - 10), x + 5, y + 4, done ? Draw.DIM : Draw.TEXT, false);
+			g.text(font, done ? "Ordered" : Draw.number(i.left()) + "x", x + 5, y + 14, Draw.DIM, false);
+			if (done) Draw.glyph(g, TICK, x + w - 12, y + 15, FlipsideClient.accent());
+			HITS.add(new Hit(x, y, w, h, () -> search(i.name.replaceFirst(" [IVX]+$", ""), i.name)));
+			y += h + 2;
+		}
+	}
 
+	/** Next to "Order options": how many to order again and at what price, or the sell price for flipping a filled buy order. */
+	private static void options(Minecraft client, ContainerScreen screen, GuiGraphicsExtractor g, int mouseX, int mouseY) {
+		Data.Snapshot live = Data.live();
+		String id = live == null || clicked == null ? null : live.idByName().get(clicked.name());
+		if (id == null || !live.prices().containsKey(id)) return;
+		Container menu = screen.getMenu().getContainer();
+		List<String> cancel = null, flip = List.of();
+		for (int i = 0; i < menu.getContainerSize(); i++) {
+			if (name(menu, i).equals("Cancel Order")) cancel = OrderMenu.lore(menu.getItem(i));
+			if (name(menu, i).equals("Flip Order")) flip = OrderMenu.lore(menu.getItem(i));
+		}
+		if (cancel == null) return; // still loading
+		boolean buy = clicked.buy();
+		int left = Orders.cancels(buy, cancel);
+		if (left > clicked.qty() || left == 0 && Orders.cancels(!buy, cancel) > 0) return; // not the order that was clicked
+		boolean flips = buy && left == 0 && (clicked.traded() >= clicked.qty() || String.join(" ", flip).contains("new price"));
+
+		Orders orders = FlipsideClient.orders();
+		Orders.Order order = orders.tracked(clicked);
+		Orders.Quote quote = orders.quote(clicked.name(), live.deep().get(id));
+		Advice advice = order == null || flips ? null : FlipsideClient.advice(order);
+		List<Pair> pairs = new ArrayList<>();
+		pairs.add(new Pair(flips ? "You paid" : "Your price", Draw.compactPrice(clicked.price()), Draw.TEXT));
+		if (flips) {
+			double each = quote.sell() * (1 - FlipsideClient.tax()) - clicked.price();
+			int color = each >= 0 ? Draw.UP : Draw.DOWN;
+			pairs.add(new Pair("Each", (each >= 0 ? "+" : "") + Draw.compactPrice(each), color));
+			pairs.add(new Pair("Profit", Draw.signed(each * clicked.qty()), color));
+		} else if (order != null) {
+			pairs.add(new Pair("Now", order.status(), order.outbid || order.expired ? Draw.GOLD : Draw.TEXT));
+		}
+		if (advice != null) {
+			if (advice.verdict() != Advice.Verdict.OPEN) pairs.add(new Pair(advice.verdict() == Advice.Verdict.MOVE ? "Better move" : "Better wait", "", Draw.GOLD));
+			pairs.add(new Pair("Waiting", advice.time().replaceFirst("^about ", ""), Draw.TEXT));
+			pairs.add(new Pair("Moving", (advice.cost() > 0 ? "-" : "") + Draw.compact(advice.cost()), Draw.TEXT));
+			if (advice.profit() <= 0) pairs.add(new Pair("No profit then", "", Draw.GOLD));
+		}
+		if (!place(client, screen, 2 * PAD + 24 + (flips ? 1 : 2) * ROW + 7 + pairs.size() * LINE + 8)) return;
+		g.pose().pushMatrix();
+		g.pose().scale(zoom, zoom);
+		Font font = client.font;
+		int mx = (int) Math.floor(mouseX / zoom), my = (int) Math.floor(mouseY / zoom), x = px + PAD, right = px + pw - PAD, room = right - x - COPY - 3;
+		int y = header(g, font, live, id, clicked.name(), mx, my);
+		if (!flips) {
+			row(g, font, x, y, right, buy ? "Missing" : "Not sold", left == 0 ? "Claim first" : Draw.number(left) + "x", left == 0 ? null : String.valueOf(left), true, mx, my);
+			y += ROW;
+		}
+		double price = buy && !flips ? quote.buy() : quote.sell();
+		row(g, font, x, y, right, flips ? "Sell offer" : (buy ? quote.ownBuy() : quote.ownSell()) ? "Best price" : "New price", price(font, price, room), Flips.plain(price), flips, mx, my);
+		y += ROW + 1;
+		g.fill(x, y, right, y + 1, Draw.LINE);
+		y += 6;
+		for (Pair p : pairs) y = pair(g, font, x, y, right, p.label, p.value, p.color);
+		g.text(font, "Prices " + (System.currentTimeMillis() - live.at()) / 1000 + " s old", x, y, Draw.DIM, false);
+		g.pose().popMatrix();
+	}
+
+	private record Pair(String label, String value, int color) {}
+
+	/** The item's picture, name, star and last day. Returns where the rows below start. */
+	private static int header(GuiGraphicsExtractor g, Font font, Data.Snapshot live, String id, String name, int mx, int my) {
+		List<Data.Point> day = Data.current(id, Data.Range.DAY, true);
 		Draw.box(g, px, py, pw, ph, Draw.BG, Draw.QUIET);
 		int x = px + PAD, right = px + pw - PAD, y = py + PAD;
-		Draw.slot(g, x, y, 18, ICONS.of(item), 0);
+		Draw.slot(g, x, y, 18, ICONS.of(id), 0);
 		g.text(font, fit(font, name, right - x - 35), x + 23, y + 1, Draw.TEXT, false);
-		String id = item;
 		boolean onStar = mx >= right - 9 && mx < right + 2 && my >= y - 1 && my < y + 10;
 		Draw.star(g, right - 7, y + 1, FlipsideClient.favorite(id) ? Draw.GOLD : onStar ? Draw.TEXT : Draw.QUIET);
 		HITS.add(new Hit(right - 9, y - 1, 11, 11, () -> FlipsideClient.toggleFavorite(id)));
@@ -217,13 +341,21 @@ final class Panel {
 		} else {
 			g.text(font, day == null ? "Loading" : "No history", x + 23, y + 11, Draw.DIM, false);
 		}
-		y += 24;
+		return y + 24;
+	}
+
+	private static void content(GuiGraphicsExtractor g, Font font, Data.Snapshot live, String name, double paid, Inflation.Check mark, Inflation.Check check, String title, int mx, int my) {
+		Market.Price p = live.prices().get(item);
+		Flips.Settings now = FlipsideClient.planning();
+		Orders.Quote quote = FlipsideClient.orders().quote(name, live.deep().get(item));
+		int x = px + PAD, right = px + pw - PAD, y = header(g, font, live, item, name, mx, my);
 		int room = right - x - COPY - 3;
 		row(g, font, x, y, right, quote.ownBuy() ? "Your buy order" : "Buy order", price(font, quote.buy(), room), Flips.plain(quote.buy()), title.equals(BUY), mx, my);
 		row(g, font, x, y + ROW, right, quote.ownSell() ? "Your sell offer" : "Sell offer", price(font, quote.sell(), room), Flips.plain(quote.sell()), title.equals(SELL), mx, my);
-		boolean ingredient = item.equals(plannedItem);
-		int amount = ingredient ? planned : Math.min(Flips.MAX_ORDER, now.affordable(quote.buy()));
-		row(g, font, x, y + 2 * ROW, right, ingredient ? "For " + plannedFor : FlipsideClient.usesPurse() ? "Amount" : "Amount for " + Draw.compact(now.coins()),
+		// for a craft, to order again what a cancelled order didn't get, or for all your coins
+		int needed = shopping == null ? 0 : shopping.left(item), again = name.equals(cancelled) && System.currentTimeMillis() - cancelledAt < AGAIN ? cancelledLeft : 0;
+		int amount = Math.min(Flips.MAX_ORDER, needed > 0 ? needed : again > 0 ? again : now.affordable(quote.buy()));
+		row(g, font, x, y + 2 * ROW, right, needed > 0 ? "For " + shopping.craft : again > 0 ? "Cancelled" : FlipsideClient.usesPurse() ? "Amount" : "Amount for " + Draw.compact(now.coins()),
 				amount < 1 ? "Too few coins" : Draw.number(amount) + "x", amount < 1 ? null : String.valueOf(amount), title.equals(AMOUNT), mx, my);
 		y += 3 * ROW + 1;
 		g.fill(x, y, right, y + 1, Draw.LINE);

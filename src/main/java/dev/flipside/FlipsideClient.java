@@ -103,7 +103,7 @@ public class FlipsideClient implements ClientModInitializer {
 	static final long OLD_PRICES = 60_000; // prices older than this say nothing about an alert
 	private static long comparedAt; // the time of the prices the alerts were last compared with
 	static final List<String> TABS = List.of("flips", "npc", "craft", "favorites");
-	/** The sounds for outbid alerts, by their name in the config. */
+	/** The sounds for alerts and filled orders, by their name in the config. */
 	static final List<String> SOUNDS = List.of("arrow", "bell", "pling", "chime", "orb");
 	private static KeyMapping key; // opens and closes the terminal
 	private static boolean keyReady = true; // false until it is let go: a key that is held down is sent again and again
@@ -396,11 +396,20 @@ public class FlipsideClient implements ClientModInitializer {
 		return usesPurse ? keep : 0;
 	}
 
-	/** Plays the sound for outbid orders, if it is on. */
+	/** Plays the sound for outbid orders and price alerts, if it is on. */
 	static void alertSound() {
+		sound("alertSound", "alertTone");
+	}
+
+	/** Plays the sound for filled orders, if it is on. */
+	static void filledSound() {
+		sound("filledSound", "filledTone");
+	}
+
+	private static void sound(String on, String tone) {
 		Minecraft client = Minecraft.getInstance();
-		if (client.player == null || setting("alertSound").equalsIgnoreCase("false")) return;
-		var sound = switch (setting("alertTone").toLowerCase(Locale.ROOT)) {
+		if (client.player == null || setting(on).equalsIgnoreCase("false")) return;
+		var sound = switch (setting(tone).toLowerCase(Locale.ROOT)) {
 			case "bell" -> SoundEvents.NOTE_BLOCK_BELL.value();
 			case "pling" -> SoundEvents.NOTE_BLOCK_PLING.value();
 			case "chime" -> SoundEvents.NOTE_BLOCK_CHIME.value();
@@ -432,6 +441,10 @@ public class FlipsideClient implements ClientModInitializer {
 			double tax = settings(0).tax();
 			String reply = ORDERS.onChat(text, tax);
 			Orders.Event event = ORDERS.event;
+			if (event != null) {
+				Panel.seen(event, text);
+				if (event.what() == Orders.What.FILLED) filledSound();
+			}
 			estimate();
 			save();
 			if (chatLines && event != null) line = Chat.line(event, tax);
@@ -1053,6 +1066,8 @@ public class FlipsideClient implements ClientModInitializer {
 		p.setProperty("alertSound", "true");
 		p.setProperty("alertTone", "bell");
 		p.setProperty("alertVolume", "100");
+		p.setProperty("filledSound", "true");
+		p.setProperty("filledTone", "chime");
 		p.setProperty("alertFrom", "1");
 		p.setProperty("top", "10");
 		p.setProperty("minProfit", "0");

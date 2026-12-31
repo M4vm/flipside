@@ -116,18 +116,13 @@ final class SettingsPage extends Part {
 	private void orderSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {
 		int row = heading(g, x, y, w, "Outbid alerts");
 		row = steps(g, x, row, w, "Only from", "No alert while fewer items than this are at better prices", "alertFrom", AHEAD, v -> number(v) + " ahead");
-		boolean sound = !FlipsideClient.setting("alertSound").equalsIgnoreCase("false");
-		row = option(g, x, row, w, "Sound", "Also for price alerts. The chat line comes either way", sound ? "On" : "Off", sound, () -> {
-			FlipsideClient.set("alertSound", String.valueOf(!sound));
-			FlipsideClient.alertSound();
-		});
-		off = !sound;
-		int tone = Math.max(0, FlipsideClient.SOUNDS.indexOf(FlipsideClient.setting("alertTone").toLowerCase(Locale.ROOT)));
-		row = option(g, x, row, w, "Tone", sound ? "Click to hear the next one" : "The sound is off", capital(FlipsideClient.SOUNDS.get(tone)), false, () -> {
-			FlipsideClient.set("alertTone", FlipsideClient.SOUNDS.get((tone + 1) % FlipsideClient.SOUNDS.size()));
-			FlipsideClient.alertSound();
-		});
-		steps(g, x, row, w, "Volume", sound ? "On top of Minecraft's own volume" : "The sound is off", "alertVolume", VOLUME, v -> plain(v) + "%", FlipsideClient::alertSound);
+		row = sound(g, x, row, w, "Also for price alerts. The chat line comes either way", "alert", FlipsideClient::alertSound);
+		row = heading(g, x, row + 8, w, "Filled orders");
+		row = sound(g, x, row, w, "When one of your orders has traded completely", "filled", FlipsideClient::filledSound);
+		row = heading(g, x, row + 8, w, "Both sounds");
+		boolean alerts = !FlipsideClient.setting("alertSound").equalsIgnoreCase("false"), filled = !FlipsideClient.setting("filledSound").equalsIgnoreCase("false");
+		off = !alerts && !filled;
+		steps(g, x, row, w, "Volume", off ? "Both sounds are off" : "On top of Minecraft's own volume", "alertVolume", VOLUME, v -> plain(v) + "%", alerts ? FlipsideClient::alertSound : FlipsideClient::filledSound);
 		off = false;
 
 		row = heading(g, x2, y, w, "While you play");
@@ -139,11 +134,28 @@ final class SettingsPage extends Part {
 		row = option(g, x2, row, w, "Place of the list", list ? "Drag it where you want it" : "The list is off", "Move", false, () -> Minecraft.getInstance().gui.setScreen(new HudMove(terminal)));
 		off = false;
 		boolean panel = !FlipsideClient.setting("panel").equalsIgnoreCase("false");
-		row = option(g, x2, row, w, "Panel in the bazaar", "Prices to copy next to an item, your last searches next to a search", panel ? "On" : "Off", panel,
+		row = option(g, x2, row, w, "Panel in the bazaar", "Prices to copy next to an item or an order, your last searches or what a craft needs next to a search", panel ? "On" : "Off", panel,
 				() -> FlipsideClient.set("panel", String.valueOf(!panel)));
 		boolean shelf = !FlipsideClient.setting("favoritesPanel").equalsIgnoreCase("false");
 		option(g, x2, row, w, "Favorites in the bazaar", "Your favorite items right of the menu, one click searches for them", shelf ? "On" : "Off", shelf,
 				() -> FlipsideClient.set("favoritesPanel", String.valueOf(!shelf)));
+	}
+
+	/** The switch and the tone of one sound. A change plays it. */
+	private int sound(GuiGraphicsExtractor g, int x, int row, int w, String about, String key, Runnable play) {
+		boolean on = !FlipsideClient.setting(key + "Sound").equalsIgnoreCase("false");
+		row = option(g, x, row, w, "Sound", about, on ? "On" : "Off", on, () -> {
+			FlipsideClient.set(key + "Sound", String.valueOf(!on));
+			play.run();
+		});
+		off = !on;
+		int tone = Math.max(0, FlipsideClient.SOUNDS.indexOf(FlipsideClient.setting(key + "Tone").toLowerCase(Locale.ROOT)));
+		row = option(g, x, row, w, "Tone", on ? "Click to hear the next one" : "The sound is off", capital(FlipsideClient.SOUNDS.get(tone)), false, () -> {
+			FlipsideClient.set(key + "Tone", FlipsideClient.SOUNDS.get((tone + 1) % FlipsideClient.SOUNDS.size()));
+			play.run();
+		});
+		off = false;
+		return row;
 	}
 
 	private void lookSettings(GuiGraphicsExtractor g, int x, int x2, int y, int w) {

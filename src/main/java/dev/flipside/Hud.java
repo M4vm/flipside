@@ -50,7 +50,7 @@ final class Hud {
 			int ty = y + 4 + i * ROW, right = x + WIDTH - 4;
 			String status = o.status(), done = o.progress();
 			g.text(font, status, right - font.width(status), ty, o.outbid && !o.filled || o.expired ? GOLD : o.filled ? TEXT : DIM, false);
-			right -= 40;
+			right -= 44;
 			g.text(font, done, right - font.width(done), ty, DIM, false);
 			if (!done.isEmpty()) right -= 26;
 			g.text(font, o.buy ? "Buy" : "Sell", x + 4, ty, DIM, false);

@@ -35,9 +35,9 @@ final class PlanCard extends Part {
 				: qty < 1 ? few
 				: qty + batch(entry) > f.most() ? kind == FlipsideClient.Kind.NPC ? "Most the NPC buys in a day" : "Most that fits in one order"
 				: FlipsideClient.usesPurse() ? kept > 0 ? compact(kept) + " is kept back" : "" : "For " + compact(now.coins()) + " coins, not your purse";
-		List<Market.Need> needs = entry == null ? List.of() : entry.ingredients().subList(0, Math.min(3, entry.ingredients().size()));
+		List<Market.Need> needs = entry == null ? List.of() : entry.ingredients();
 		List<String> steps = entry == null ? List.of() : steps(entry);
-		int rows = (note.isEmpty() ? 0 : 1) + (needs.isEmpty() ? 0 : 1) + (steps.isEmpty() ? 0 : 1);
+		int columns = Math.clamp(needs.size(), 1, 3), rows = (note.isEmpty() ? 0 : 1) + (needs.size() + columns - 1) / columns + (steps.isEmpty() ? 0 : 1);
 		int height = rows == 0 ? 35 : 36 + rows * 13, y = bottom - height, buttonW = 104;
 		box(g, x, y, w, height, CARD, LINE);
 
@@ -59,19 +59,17 @@ final class PlanCard extends Part {
 			text(g, fit(note, w - 16), x + 8, row, DIM);
 			row += 13;
 		}
-		int needW = needs.isEmpty() ? 0 : (w - 16) / needs.size(), needX = x + 8;
-		for (Market.Need need : needs) {
+		int needW = (w - 16) / columns;
+		for (int i = 0; i < needs.size(); i++) {
+			Market.Need need = needs.get(i);
 			String name = Flips.shownName(need.id());
 			double wanted = (double) need.qty() / f.qty() * qty;
-			int amount = (int) Math.min(Flips.MAX_ORDER, Math.round(wanted));
+			int needX = x + 8 + i % columns * needW;
+			if (i > 0 && i % columns == 0) row += 13;
 			String shown = fit(number(wanted) + "x " + name, needW - 14) + " >";
 			int shownW = this.font.width(shown);
 			text(g, shown, needX, row, over(needX - 3, row - 3, shownW + 6, 13) ? TEXT : DIM);
-			hits.add(new Hit(needX - 3, row - 3, shownW + 6, 13, () -> {
-				if (amount > 0) Panel.plan(need.id(), amount, entry.name());
-				terminal.open(name, entry);
-			}));
-			needX += needW;
+			hits.add(new Hit(needX - 3, row - 3, shownW + 6, 13, () -> terminal.open(name, entry)));
 		}
 		if (!needs.isEmpty()) row += 13;
 		if (!steps.isEmpty()) text(g, fit(String.join(". ", steps), w - 16), x + 8, row, DIM);
@@ -128,11 +126,18 @@ final class PlanCard extends Part {
 		}
 	}
 
-	/** What there is to do besides one craft, and that there are more ingredients than fit. */
+	/** Everything this craft needs for all your coins, null if it is no craft or there are too few coins for one. */
+	static Shopping shopping(FlipsideClient.Entry entry) {
+		if (entry == null || entry.ingredients().isEmpty()) return null;
+		Flips.Flip f = entry.flip();
+		int qty = quantity(entry, f, f.buyAt());
+		return qty < 1 ? null : new Shopping(entry.name(), entry.ingredients().stream()
+				.map(n -> new Shopping.Item(n.id(), Flips.shownName(n.id()), (int) Math.round((double) n.qty() / f.qty() * qty))).toList());
+	}
+
+	/** What there is to do besides one craft. */
 	private static List<String> steps(FlipsideClient.Entry entry) {
 		List<String> out = new ArrayList<>();
-		int more = entry.ingredients().size() - 3;
-		if (more > 0) out.add("and " + more + " more " + (more == 1 ? "ingredient" : "ingredients"));
 		if (!entry.between().isEmpty()) out.add("Craft first: " + entry.between().stream().map(n -> Flips.shownName(n.id())).collect(java.util.stream.Collectors.joining(", ")));
 		if (entry.flip().id().startsWith("ENCHANTMENT_") && entry.ingredients().size() == 1) {
 			out.add("Combine " + entry.ingredients().getFirst().qty() / entry.flip().qty() + " into 1 in an anvil");
@@ -202,7 +207,7 @@ final class PlanCard extends Part {
 			else textRight(g, o.found ? "" : age(o.placedAt), x + w - 58, textY, DIM);
 			String status = o.status();
 			boolean beaten = o.outbid && !o.filled;
-			if (beaten && over(x, ry, w, row)) {
+			if ((beaten || o.matched) && over(x, ry, w, row)) {
 				terminal.frame.pointed = o;
 				terminal.frame.pointedY = ry;
 			}

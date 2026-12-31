@@ -18,5 +18,6 @@ public class AllTests {
 		SearchesTest.main(args);
 		AlertsTest.main(args);
 		MenuLookTest.main(args);
+		ShoppingTest.main(args);
 	}
 }

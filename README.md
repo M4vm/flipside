@@ -39,10 +39,13 @@ Finds good flips, shows the graphs behind them and keeps an eye on your orders.
 - Next to a bazaar search it lists your last 5 searches, one click searches again
 - Your favorite items stand right of the bazaar's menus, with prices when you point at one. Add an item with the star in the panel or the terminal
 - Copy buttons for the price and the amount. You paste them into the sign yourself with Ctrl+V
+- Next to an order's options it shows how many items are still missing and the new price, for when you place the order again. For a filled buy order it shows the sell price and the profit
+- A shopping list for craft flips next to the bazaar search: every ingredient with its amount, one click searches for it, and what you ordered is ticked off
 
 **Follow your orders**
 - Shows how much of each order has traded, read from the bazaar's public order book
 - Tells you with a sound when you are outbid, and whether it is better to wait or to move the order: how long waiting takes and what moving costs
+- Plays another sound when an order is filled
 - Price alerts: tells you with a sound and a chat line when an item's sell offer or buy order reaches your price
 - Shows your orders on screen while you play
 - Tracks your real profit after tax, per day and per item
@@ -82,7 +85,7 @@ Press **B** on SkyBlock, or type `/flips`. You can change the key under *Options
 1. Pick a flip on the left. The box below the graph shows the prices, quantity, fill time and profit. The competition is above the graph.
 2. Click **Open in bazaar**. The mod searches for the item and frames it in the results. You click it and place the order yourself.
    The panel on the left has copy buttons for the price and the amount. The one the menu asks for is highlighted.
-3. If you get outbid, click **Orders** in the popup or the chat line to open your bazaar orders.
+3. If you get outbid, click **Orders** in the popup or the chat line to open your bazaar orders. Click the order there, and the panel has the missing amount and the new price to copy before you cancel it.
 
 **Price alerts:** open an item, click the `Alerts` tab, choose sell offer or buy order and type a price like `1,250` or `1.2m`. The mod compares prices every 30 seconds while the game runs and you are in a world. Each alert tells you once, `Again` in the list turns it back on. One that was reached while you were away comes when you are back, if the price is still past it.
 
@@ -123,6 +126,7 @@ Press **B**, **E** or **Esc** to close the terminal.
 | Bar next to an order | How much of it has traded. Exact while you are alone at your price. If others share it, at least this much, and it can lag behind. Starts about 90 seconds after you place the order |
 | **Craft first** | Ingredients that are cheaper to craft than to buy. The list above it has what to buy |
 | **Best, Outbid, Claim, Expired** | The state of your order |
+| **Matched** | Nobody has a better price, but someone else has the same one. Point at the order in *My orders* for how many items they have |
 | Three small bars, **Outbid** above the graph | The competition: how often someone beats the best price. Low is less than 15 times an hour, high (gold) is 40 or more. It starts as a guess from the coins that trade and gets better during the first 5 minutes the terminal is open |
 | **Better wait, Better move** | For an outbid order. Moving means cancelling it and placing it again at the best price. It compares what that costs with what your coins could earn while you wait. The time is when about half of such orders are first again. Point at the order for the numbers |
 | **2nd** | Only your own other order is better, so you are not outbid |
@@ -157,10 +161,11 @@ Everything is saved in `config/flipside.properties`, created on the first start:
 | `top` | `10` | How many flips each tab lists, up to 50. More than 12 makes the first scan longer: about 70 s for 20 and 100 s for 30 |
 | `minProfit`, `minPrice`, `maxPrice` | `0` | Only show flips that earn at least this with all your coins, and items in this price range. `0` is no limit |
 | `hidden` | | Items that never show up in the flips |
-| `alertSound`, `alertTone`, `alertVolume` | `true`, `bell`, `100` | The sound when you are outbid or a price alert is reached: `bell`, `arrow`, `pling`, `chime` or `orb` |
+| `alertSound`, `alertTone`, `alertVolume` | `true`, `bell`, `100` | The sound when you are outbid or a price alert is reached: `bell`, `arrow`, `pling`, `chime` or `orb`. The volume also counts for filled orders |
+| `filledSound`, `filledTone` | `true`, `chime` | The sound when one of your orders is filled |
 | `alertFrom` | `1` | No outbid alert while fewer items than this are at better prices |
 | `chat` | `true` | The mod's own bazaar chat lines |
-| `panel` | `true` | The panel next to the bazaar's menus: prices with copy buttons, or your last searches |
+| `panel` | `true` | The panel next to the bazaar's menus: prices with copy buttons, your last searches, or what a craft flip needs |
 | `favoritesPanel` | `true` | Your favorite items right of the bazaar's menus |
 | `hud`, `hudX`, `hudY` | `true`, `4`, `4` | The order list on screen and its position |
 | `firstTab` | `flips` | What the terminal opens with: `flips`, `npc`, `craft` or `favorites` |

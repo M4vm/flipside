@@ -22,7 +22,7 @@ final class OrderMenu {
 			return;
 		}
 		String title = screen.getTitle().getString().replaceAll("§.", "").strip();
-		if (!title.equals("Your Bazaar Orders") && !title.equals("Co-op Bazaar Orders")) {
+		if (!is(title)) {
 			last = null;
 			return;
 		}
@@ -39,14 +39,28 @@ final class OrderMenu {
 		List<Orders.Listed> out = new ArrayList<>();
 		for (int i = 0; i < menu.getContainerSize(); i++) {
 			ItemStack item = menu.getItem(i);
-			String name = item.isEmpty() ? "" : item.getHoverName().getString();
-			if (!Orders.isOrder(name)) continue;
-			var lore = item.get(DataComponents.LORE);
-			Orders.Listed order = Orders.listed(name, lore == null ? List.of() : lore.lines().stream().map(Component::getString).toList());
+			if (item.isEmpty() || !Orders.isOrder(item.getHoverName().getString())) continue;
+			Orders.Listed order = listed(item);
 			if (order == null) return null;
 			out.add(order);
 		}
 		return out;
+	}
+
+	/** The order this item in the menu stands for, null if it isn't one or can't be read. */
+	static Orders.Listed listed(ItemStack item) {
+		return item.isEmpty() ? null : Orders.listed(item.getHoverName().getString(), lore(item));
+	}
+
+	/** An item's description, line by line. */
+	static List<String> lore(ItemStack item) {
+		var lore = item.get(DataComponents.LORE);
+		return lore == null ? List.of() : lore.lines().stream().map(Component::getString).toList();
+	}
+
+	/** True for the menu with your orders. */
+	static boolean is(String title) {
+		return title.equals("Your Bazaar Orders") || title.equals("Co-op Bazaar Orders");
 	}
 
 	private OrderMenu() {}
